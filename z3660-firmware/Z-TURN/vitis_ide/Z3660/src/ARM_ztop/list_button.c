@@ -1,5 +1,6 @@
 #include "list_button.h"
 #include "tabs.h"
+#include "layout.h"
 #include <stdlib.h>
 #include "../config_file.h"
 
@@ -36,6 +37,7 @@ void b_list_emu_action(void)
       "030 UAE JIT emu ",
       "040 UAE emu     ",
       "040 UAE JIT emu ",
+      "Emu68 68k JIT   ",
    };
    for(int i=0;i<NUM_BOOT_MODE_LABELS;i++)
    {
@@ -43,7 +45,10 @@ void b_list_emu_action(void)
          Font->BackColor=0x006088BE;
       else
          Font->BackColor=0x00A8A8A8;
-      displayStringAt(Font,win.x+14+38,win.y+win.t+TAB_HEIGHT+8+(Font->Height+3)+3+(Font->Height+1)*i,(uint8_t*)boot_mode_labels[i],LEFT_MODE);
+      /* Label offsets relative to the list's own rect: the original literal was
+       * `win.x+14+38` while the list sits at `win.x+10+38`, so the text starts 4 px
+       * into the box (not 14), and the first row is 3 px below its top. */
+      displayStringAt(Font,b_list_emu->x+4,b_list_emu->y+3+(Font12.Height+1)*i,(uint8_t*)boot_mode_labels[i],LEFT_MODE);
    }
 }
 
@@ -77,7 +82,7 @@ void init_listbuttons(void)
 {
    b_list_emu=(ListButton *)malloc(sizeof(ListButton));
    b_list_emu->w=120;
-   b_list_emu->h=(Font->Height+1)*NUM_BOOT_MODE_LABELS+3;
+   b_list_emu->h=lay_list_h(NUM_BOOT_MODE_LABELS);   /* same source as the layout */
    b_list_emu->text="";
    b_list_emu->is_pressed=0;
    b_list_emu->b_was_at_cursor=0;
@@ -91,7 +96,7 @@ void list_button_repaint(void)
 void recalculate_coords_list_button(void)
 {
    b_list_emu->x=win.x+10+38;
-   b_list_emu->y=win.y+win.t+TAB_HEIGHT+8+(Font->Height+3);
+   b_list_emu->y=lay_content_top()+lay_boot_list_y();
 }
 void list_buttons_action(void)
 {

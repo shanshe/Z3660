@@ -5,19 +5,25 @@
  * with the 68k processor via shared memory communication.
  */
 
-#define PL_MPEG_IMPLEMENTATION
 #define PLM_NO_STDIO
 
+#ifdef __ARM_NEON__
+#include <arm_neon.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
 
-#include "../pl_mpeg.h"
-#include "../libmpeg_arm/mpeg2dec_arm_comm_arm.h"
-#include "../../memorymap.h"
-#include "../../rtg/zzregs.h"
+#include "mpg/pl_mpeg.h"
+#include "z3660_rtg_lib/mpg/pl_mpeg_convert.h"
+#include "z3660_rtg_lib/mpg/pl_mpeg_hal.h"
+#include "mpg/libmpeg_arm/mpeg2dec_arm_comm_arm.h"
+#include "memorymap.h"
+#include "z3660_rtg_lib/zzregs.h"
+#include "video.h"
+#include "ax.h"
 #include "xil_cache.h"
 #include "xtime_l.h"
 #include <math.h>
@@ -55,7 +61,7 @@ int get_current_cpu_frequency();
 void enable_video_interrupt_timer(void);
 void disable_video_interrupt_timer(void);
 static void draw_fps_overlay(uint32_t *framebuffer, int width, int height, int pitch);
-static void draw_char(uint32_t *framebuffer, int width, int height, int pitch, 
+static void draw_char(uint32_t *framebuffer, int width, int height, int pitch,
                       int x, int y, char c, uint32_t color);
 extern int16_t overlay_x;
 extern int16_t overlay_y;
@@ -155,6 +161,17 @@ static size_t fifo_buffer_get(uint8_t *data, size_t max_length) {
 // Get current FIFO buffer count
 static size_t fifo_buffer_available(void) {
     return fifo_buffer_count;
+}
+
+/* Total bytes pending decoding: the internal staging (fifo_buffer,
+ * which empties to 0 when moved to PL_MPEG) plus what PL_MPEG has not yet
+ * consumed from the input ring. This is the real backpressure signal the
+ * Amiga must see: it decreases gradually as PL_MPEG decodes, so the app does
+ * an initial load and refills only when it drops to half, instead of reading
+ * at a constant rate. (Reporting only fifo_buffer_count would make the Amiga
+ * see 0 every time the staging moves to PL_MPEG, reading non-stop.) */
+static size_t plm_remaining_total(void) {
+    return fifo_buffer_count + (plm_buffer ? plm_buffer_get_remaining(plm_buffer) : 0);
 }
 
 // Reset FIFO buffer
@@ -411,7 +428,7 @@ static void pl_mpeg_audio_callback(plm_t *plm, plm_samples_t *samples, void *use
         extern int interrupt_enabled_audio_fake;
         interrupt_enabled_audio_fake = 1; // Enable fake interrupt for audio processing
         extern int audio_request_init;
-        audio_set_tx_buffer((uint8_t *)(RTG_BASE+0x07000000));
+        audio_set_tx_buffer((uint8_t *)((uintptr_t)RTG_BASE+0x07000000));
         audio_adau_set_lpf_params(23900);
         audio_adau_set_mixer_vol(50, 50);
         audio_adau_set_prefactor(50);
@@ -524,288 +541,13 @@ static void pl_mpeg_video_callback(plm_t *plm, plm_frame_t *frame, void *user) {
             // Convert PL_MPEG YUV frame to ARGB and write to framebuffer
             int width = frame->width;
             int height = frame->height;
-#ifndef __ARM_NEON
-            // Improved YUV to ARGB conversion for MPEG
-            for (int y = 0; y < height; y++) {
-                for (int x = 0; x < width; x++) {
-                    int y_idx = y * width + x;
-                        
-                    // Calculate UV indices correctly for 4:2:0 subsampling
-                    int uv_width = width / 2;
-//                    int uv_height = height / 2;
-                    int uv_x = x / 2;
-                    int uv_y = y / 2;
-                    int uv_idx = uv_y * uv_width + uv_x;
-                    
-                    // Get YUV components
-                    uint8_t y_val = frame->y.data[y_idx];
-                    uint8_t u_val = frame->cb.data[uv_idx];
-                    uint8_t v_val = frame->cr.data[uv_idx];
-                    
-                    if(dithering_intensity>0) {
-                        // Apply fast anti-aliasing filter to reduce aliasing artifacts
-                        // Ultra-fast anti-aliasing using selective sampling
-                        // Much lighter than 3x3 kernel - only samples 4 pixels
-                        int sum_y = y_val;
-                        int count = 1;
-                        
-                        // UNROLLED: Sample only 4 diagonal pixels (much faster than loop)
-                        // Check bounds once for all pixels to avoid repeated comparisons
-                        int x_plus_ok  = (x + 1) < width;
-                        int x_minus_ok = (x - 1) >= 0;
-                        int y_plus_ok  = (y + 1) < height;
-                        int y_minus_ok = (y - 1) >= 0;
-                        
-                        // Sample pixel (x+1, y+1)
-                        if (x_plus_ok && y_plus_ok) {
-                            int sample_idx = (y + 1) * width + (x + 1);
-                            sum_y += frame->y.data[sample_idx];
-                            count++;
-                        }
-                        
-                        // Sample pixel (x-1, y+1)
-                        if (x_minus_ok && y_plus_ok) {
-                            int sample_idx = (y + 1) * width + (x - 1);
-                            sum_y += frame->y.data[sample_idx];
-                            count++;
-                        }
-                        
-                        // Sample pixel (x+1, y-1)
-                        if (x_plus_ok && y_minus_ok) {
-                            int sample_idx = (y - 1) * width + (x + 1);
-                            sum_y += frame->y.data[sample_idx];
-                            count++;
-                        }
-                        
-                        // Sample pixel (x-1, y-1)
-                        if (x_minus_ok && y_minus_ok) {
-                            int sample_idx = (y - 1) * width + (x - 1);
-                            sum_y += frame->y.data[sample_idx];
-                            count++;
-                        }
-                        
-                        // Apply fast anti-aliasing with configurable intensity
-                        if (count > 1) {
-                            int avg_y = sum_y / count;
-                            // Simple linear blend - higher intensity = more smoothing
-                            // Use bit shifting for faster division
-                            y_val = (y_val * (10 - dithering_intensity) + avg_y * dithering_intensity) / 10;
-                        }
-                    }
-                    
-                    // YUV to RGB conversion
-                    float y_f = (y_val - 16) * 1.164f;
-                    float u_f = u_val - 128;
-                    float v_f = v_val - 128;
-                    
-                    int r, g, b;
-                    
-                    if(grayscale_mode) {
-                        // Grayscale mode: use only Y component
-                        r = g = b = (int)y_f;
-                    }
-                    else {
-                        // Color mode: YUV to RGB conversion
-                        r = (int)(y_f + 1.596f * v_f);
-                        g = (int)(y_f - 0.391f * u_f - 0.813f * v_f);
-                        b = (int)(y_f + 2.018f * u_f);
-                    }
-                    
-                    // Clamp values
-                    r = (r < 0) ? 0 : (r > 255) ? 255 : r;
-                    g = (g < 0) ? 0 : (g > 255) ? 255 : g;
-                    b = (b < 0) ? 0 : (b > 255) ? 255 : b;
-                    
-                    // Create ARGB pixel (0xFFRRGGBB)
-                    uint32_t argb = 0xFF000000 | (r << 16) | (g << 8) | b;
-                    
-                    // Write to ovl_framebuffer
-                    if(overlay_x>=0 || (overlay_x<0 && x+overlay_x>=0)) {
-                        ovl_framebuffer[(y+overlay_y) * (ovl_pitch / 4) + x] = argb;
-                    }
-                }
-            }
-#else
-            // Optimized YUV to ARGB conversion using ARM NEON SIMD intrinsics
-            // Processes 8 pixels at a time for maximum throughput
-            {
-                uint8_t *y_plane = frame->y.data;
-                uint8_t *u_plane = frame->cb.data;
-                uint8_t *v_plane = frame->cr.data;
-                int uv_width = width / 2;
-
-                // NEON vector constants for YUV->RGB conversion
-                // BT.601: R = 1.164*(Y-16) + 1.596*(V-128)
-                //         G = 1.164*(Y-16) - 0.391*(U-128) - 0.813*(V-128)
-                //         B = 1.164*(Y-16) + 2.018*(U-128)
-                const int16x8_t v_y_offset  = vdupq_n_s16(16);
-                const int16x8_t v_uv_offset = vdupq_n_s16(128);
-                const float32x4_t v_y_scale = vdupq_n_f32(1.164f);
-                const float32x4_t v_rv      = vdupq_n_f32(1.596f);
-                const float32x4_t v_gu      = vdupq_n_f32(-0.391f);
-                const float32x4_t v_gv      = vdupq_n_f32(-0.813f);
-                const float32x4_t v_bu      = vdupq_n_f32(2.018f);
-                const int32x4_t v_zero      = vdupq_n_s32(0);
-                const int32x4_t v_255       = vdupq_n_s32(255);
-
-                for (int y = 0; y < height; y++) {
-                    int uv_y = y / 2;
-                    uint8_t *y_row = y_plane + y * width;
-                    uint8_t *u_row = u_plane + uv_y * uv_width;
-                    uint8_t *v_row = v_plane + uv_y * uv_width;
-                    uint32_t *fb_row = ovl_framebuffer + (y + overlay_y) * (ovl_pitch / 4);
-                    int x = 0;
-
-                    // Process 8 pixels at a time with NEON
-                    for (; x <= width - 8; x += 8) {
-                        int uv_x = x / 2;
-
-                        // Load 8 Y values
-                        uint8x8_t y_u8 = vld1_u8(y_row + x);
-
-                        // Load only 4 U and 4 V values (4:2:0 subsampling)
-                        // Each U/V covers a 2x2 block, so for 8 Y pixels we need 4 U and 4 V
-                        // Then duplicate each to match 8 Y pixels
-                        uint8x8_t u_u8 = vld1_u8(u_row + uv_x); // loads 8 bytes but only first 4 are valid
-                        uint8x8_t v_u8 = vld1_u8(v_row + uv_x);
-
-                        // Duplicate U and V: each of the 4 UV values covers 2 Y pixels
-                        // vzip_u8 interleaves: [u0,u1,u2,u3,...] -> [u0,u0,u1,u1,u2,u2,u3,u3]
-                        uint8x8x2_t u_zipped = vzip_u8(u_u8, u_u8);
-                        uint8x8x2_t v_zipped = vzip_u8(v_u8, v_u8);
-                        u_u8 = u_zipped.val[0]; // [u0,u0,u1,u1,u2,u2,u3,u3]
-                        v_u8 = v_zipped.val[0]; // [v0,v0,v1,v1,v2,v2,v3,v3]
-
-                        // Widen Y to 16-bit and subtract offset (Y-16)
-                        int16x8_t y_s16 = vreinterpretq_s16_u16(vmovl_u8(y_u8));
-                        y_s16 = vsubq_s16(y_s16, v_y_offset);
-
-                        // Widen U and V to 16-bit and subtract offset (U-128, V-128)
-                        int16x8_t u_s16 = vreinterpretq_s16_u16(vmovl_u8(u_u8));
-                        int16x8_t v_s16 = vreinterpretq_s16_u16(vmovl_u8(v_u8));
-                        u_s16 = vsubq_s16(u_s16, v_uv_offset);
-                        v_s16 = vsubq_s16(v_s16, v_uv_offset);
-
-                        // Widen to 32-bit for float multiplication
-                        int32x4_t y_lo = vmovl_s16(vget_low_s16(y_s16));
-                        int32x4_t y_hi = vmovl_s16(vget_high_s16(y_s16));
-                        int32x4_t u_lo = vmovl_s16(vget_low_s16(u_s16));
-                        int32x4_t u_hi = vmovl_s16(vget_high_s16(u_s16));
-                        int32x4_t v_lo = vmovl_s16(vget_low_s16(v_s16));
-                        int32x4_t v_hi = vmovl_s16(vget_high_s16(v_s16));
-
-                        // Convert to float
-                        float32x4_t yf_lo = vcvtq_f32_s32(y_lo);
-                        float32x4_t yf_hi = vcvtq_f32_s32(y_hi);
-                        float32x4_t uf_lo = vcvtq_f32_s32(u_lo);
-                        float32x4_t uf_hi = vcvtq_f32_s32(u_hi);
-                        float32x4_t vf_lo = vcvtq_f32_s32(v_lo);
-                        float32x4_t vf_hi = vcvtq_f32_s32(v_hi);
-
-                        // Scale Y: Y' = 1.164 * (Y-16)
-                        yf_lo = vmulq_f32(yf_lo, v_y_scale);
-                        yf_hi = vmulq_f32(yf_hi, v_y_scale);
-
-                        // Calculate RGB components
-                        float32x4_t r_lo, r_hi, g_lo, g_hi, b_lo, b_hi;
-
-                        if(grayscale_mode)
-                        {
-                            // Grayscale: R = G = B = Y'
-                            r_lo = yf_lo; r_hi = yf_hi;
-                            g_lo = yf_lo; g_hi = yf_hi;
-                            b_lo = yf_lo; b_hi = yf_hi;
-                        }
-                        else
-                        {
-                            // R = Y' + 1.596*V
-                            r_lo = vmlaq_f32(yf_lo, vf_lo, v_rv);
-                            r_hi = vmlaq_f32(yf_hi, vf_hi, v_rv);
-
-                            // G = Y' - 0.391*U - 0.813*V
-                            g_lo = vmlaq_f32(yf_lo, uf_lo, v_gu);
-                            g_lo = vmlaq_f32(g_lo, vf_lo, v_gv);
-                            g_hi = vmlaq_f32(yf_hi, uf_hi, v_gu);
-                            g_hi = vmlaq_f32(g_hi, vf_hi, v_gv);
-
-                            // B = Y' + 2.018*U
-                            b_lo = vmlaq_f32(yf_lo, uf_lo, v_bu);
-                            b_hi = vmlaq_f32(yf_hi, uf_hi, v_bu);
-                        }
-                        // Convert back to int32
-                        int32x4_t r_i_lo = vcvtq_s32_f32(r_lo);
-                        int32x4_t r_i_hi = vcvtq_s32_f32(r_hi);
-                        int32x4_t g_i_lo = vcvtq_s32_f32(g_lo);
-                        int32x4_t g_i_hi = vcvtq_s32_f32(g_hi);
-                        int32x4_t b_i_lo = vcvtq_s32_f32(b_lo);
-                        int32x4_t b_i_hi = vcvtq_s32_f32(b_hi);
-
-                        // Clamp to 0-255
-                        r_i_lo = vmaxq_s32(vminq_s32(r_i_lo, v_255), v_zero);
-                        r_i_hi = vmaxq_s32(vminq_s32(r_i_hi, v_255), v_zero);
-                        g_i_lo = vmaxq_s32(vminq_s32(g_i_lo, v_255), v_zero);
-                        g_i_hi = vmaxq_s32(vminq_s32(g_i_hi, v_255), v_zero);
-                        b_i_lo = vmaxq_s32(vminq_s32(b_i_lo, v_255), v_zero);
-                        b_i_hi = vmaxq_s32(vminq_s32(b_i_hi, v_255), v_zero);
-
-                        // Pack: saturate int32 to unsigned uint8
-                        // vqmovun_s32: saturates signed int32 to unsigned uint16 (0-65535)
-                        // Then vmovn_u16: narrows uint16 to uint8 (values already 0-255 after clamp)
-                        uint16x4_t r_u16_lo = vqmovun_s32(r_i_lo);
-                        uint16x4_t r_u16_hi = vqmovun_s32(r_i_hi);
-                        uint16x4_t g_u16_lo = vqmovun_s32(g_i_lo);
-                        uint16x4_t g_u16_hi = vqmovun_s32(g_i_hi);
-                        uint16x4_t b_u16_lo = vqmovun_s32(b_i_lo);
-                        uint16x4_t b_u16_hi = vqmovun_s32(b_i_hi);
-
-                        uint8x8_t r_u8 = vmovn_u16(vcombine_u16(r_u16_lo, r_u16_hi));
-                        uint8x8_t g_u8 = vmovn_u16(vcombine_u16(g_u16_lo, g_u16_hi));
-                        uint8x8_t b_u8 = vmovn_u16(vcombine_u16(b_u16_lo, b_u16_hi));
-
-                        // Build ARGB pixels as uint32: 0xAARRGGBB
-                        // On ARM little-endian, uint32 0xFFRRGGBB is stored as bytes [BB,GG,RR,FF]
-                        // So we interleave as [B,G,R,A] for vst4_u8 to get correct memory layout
-                        uint8x8x4_t argb;
-                        argb.val[0] = b_u8;  // Blue  (byte 0 = least significant)
-                        argb.val[1] = g_u8;  // Green (byte 1)
-                        argb.val[2] = r_u8;  // Red   (byte 2)
-                        argb.val[3] = vdup_n_u8(0xFF); // Alpha (byte 3 = most significant)
-
-                        // Store 8 ARGB pixels directly to framebuffer
-                        vst4_u8((uint8_t*)(fb_row + x), argb);
-                    }
-
-                    // Scalar fallback for remaining pixels
-                    for (; x < width; x++) {
-                        int uv_x = x / 2;
-                        uint8_t y_val = y_row[x];
-                        uint8_t u_val = u_row[uv_x];
-                        uint8_t v_val = v_row[uv_x];
-
-                        float y_f = (y_val - 16) * 1.164f;
-                        float u_f = u_val - 128;
-                        float v_f = v_val - 128;
-
-                        int r = (int)(y_f + 1.596f * v_f);
-                        int g = (int)(y_f - 0.391f * u_f - 0.813f * v_f);
-                        int b = (int)(y_f + 2.018f * u_f);
-
-                        r = (r < 0) ? 0 : (r > 255) ? 255 : r;
-                        g = (g < 0) ? 0 : (g > 255) ? 255 : g;
-                        b = (b < 0) ? 0 : (b > 255) ? 255 : b;
-
-                        uint32_t argb = 0xFF000000 | (r << 16) | (g << 8) | b;
-                        if(overlay_x>=0 || (overlay_x<0 && x+overlay_x>=0)) {
-                            fb_row[x] = argb;
-                        }
-                    }
-                }
-            }
-#endif
+            plm_yuv_to_argb(frame, ovl_framebuffer, width, height, ovl_pitch,
+                            overlay_x, overlay_y, dithering_intensity, grayscale_mode);
+            // Show FPS overlay on framebuffer for debugging
             // Show FPS overlay on framebuffer for debugging
             if(show_fps)
                 draw_fps_overlay(ovl_framebuffer, width, height, ovl_pitch);
-            Xil_L2CacheFlushRange((uintptr_t)ovl_framebuffer, height * ovl_pitch);
+            plm_hal_flush_cache((uintptr_t)ovl_framebuffer, height * ovl_pitch);
         } else {
             printf("[PL_MPEG ARM] WARNING: Invalid framebuffer address or pitch\n");
         }
@@ -861,21 +603,30 @@ int pl_mpeg_arm_process(uint8_t *input_data, uint32_t input_length, double sync_
         printf("[PL_MPEG ARM] ERROR: Shared memory not set\n");
         return -1;
     }
-    // Convert sync_time from big-endian to host order
+    /* sync_time arrives from the 68k in host order (the 68k does NOT do
+     * endianness conversion, that is the ARM's job) and is published to the
+     * shared field in big-endian, same as the decode path below. */
     union {
         double d;
         uint64_t u64;
     } sync_converter;
-    memcpy(&sync_converter.u64, &sync_time, sizeof(uint64_t));
-    sync_converter.u64 = be64_to_host(sync_converter.u64);
-    (void)sync_converter.d; // Currently unused, but converted for future use
-    
+    uint64_t be_sync;
+    sync_converter.d = sync_time;
+    be_sync = host_to_be64(sync_converter.u64);
+
     // Store values back to shared memory in big-endian format
     plm_shared->input_length = host_to_be32(input_length);
-    memcpy(&plm_shared->sync_time, &sync_time, sizeof(double)); // Already big-endian from 68k
+    memcpy(&plm_shared->sync_time, &be_sync, sizeof(uint64_t));
     
     // Add data to FIFO buffer for accumulation
     fifo_buffer_add(input_data, input_length);
+    // Update shared memory with the current internal FIFO buffer count so the
+    // Amiga can do adaptive filling. Updated on EVERY PROCESS (not only when a
+    // frame is decoded) so the Amiga always sees the real buffer state and
+    // never overflows the internal 1MB buffer (which would reset and lose data).
+    size_t remaining_total = plm_remaining_total();
+    plm_shared->megabytes_remaining = host_to_be32(remaining_total>>20); // Convert to MB
+    plm_shared->bytes_remaining = host_to_be32(remaining_total&((1L<<20)-1)); // Convert to MB
     // Only process if we have accumulated enough data
     if (fifo_buffer_available() >= 512*1024) {
         // Create buffer with accumulated data if needed
@@ -922,7 +673,7 @@ int pl_mpeg_arm_process(uint8_t *input_data, uint32_t input_length, double sync_
                 int samplerate = plm_get_samplerate(plm_decoder);
                 if(samplerate==0)
                 {
-                    printf("samplerate_index %d\n",plm_decoder->audio_decoder->samplerate_index);
+                    printf("samplerate not detected, defaulting to 44100\n");
                     samplerate=44100;
                 }
                 int audio_enabled = plm_get_audio_enabled(plm_decoder);
@@ -1025,8 +776,16 @@ void pl_mpeg_arm_close(void) {
     }
     
     if (plm_buffer) {
-//        printf("[PL_MPEG ARM] Destroying PL_MPEG buffer...\n");
-//        plm_buffer_destroy(plm_buffer); This hangs the ARM...
+        /* plm_buffer is the buffer we passed to plm_create_with_buffer(..., 1).
+         * Ownership was transferred to the decoder's demuxer
+         * (plm_demux_t.destroy_buffer_when_done = TRUE), so plm_destroy()
+         * above ALREADY freed it via plm_demux_destroy() -> plm_buffer_destroy().
+         * Calling plm_buffer_destroy(plm_buffer) here is a DOUBLE FREE:
+         * plm_buffer_destroy() does free(self->bytes) + free(self), and the bytes
+         * block is the multi-MB ring buffer that plm_buffer_write() has been
+         * realloc()ing throughout playback. The second free corrupts the ARM
+         * heap and that is what made the ARM hang (hence the old comment
+         * "This hangs the ARM..."). Just drop the stale handle, nothing to free. */
         plm_buffer = NULL;
     }
     
@@ -1133,11 +892,9 @@ int pl_mpeg_arm_decode_progressive(void) {
                 // Estimate bytes processed based on buffer consumption
                 
                 // Update shared memory with processed bytes count
-//                size_t total_data_remaining = plm_buffer_get_remaining(plm_buffer);
-//                plm_shared->megabytes_remaining = host_to_be32(total_data_remaining>>20); // Convert to MB
-//                plm_shared->bytes_remaining = host_to_be32(total_data_remaining&((1L<<20)-1)); // Convert to MB
-                plm_shared->megabytes_remaining = host_to_be32(fifo_buffer_count>>20); // Convert to MB
-                plm_shared->bytes_remaining = host_to_be32(fifo_buffer_count&((1L<<20)-1)); // Convert to MB
+                size_t remaining_total = plm_remaining_total();
+                plm_shared->megabytes_remaining = host_to_be32(remaining_total>>20); // Convert to MB
+                plm_shared->bytes_remaining = host_to_be32(remaining_total&((1L<<20)-1)); // Convert to MB
                 
                 // Update shared memory with synchronization information
                 double video_time = plm_get_time(plm_decoder);

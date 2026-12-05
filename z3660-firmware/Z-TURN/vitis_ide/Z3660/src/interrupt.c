@@ -11,6 +11,10 @@
 #include "xil_types.h"
 #include <stdio.h>
 #include "usb/ehci.h"
+#include "memorymap.h"
+
+#include "z3660_rtg_lib/zzregs.h"
+#include "z3660_rtg_lib/gfx.h"   /* swap32 */
 
 volatile uint32_t amiga_interrupts = 0;
 extern SHARED *shared;
@@ -23,6 +27,11 @@ void amiga_interrupt_set(uint32_t bit) {
    
    uint32_t old_amiga_interrupts = amiga_interrupts;
    amiga_interrupts |= bit;
+
+   // Update memory-mapped register for Amiga read-backs
+   // The Amiga reads REG_ZZ_INT_STATUS as big-endian; the ARM is little-endian,
+   // so we must swap32 (same as interrupt_thread and beta 21).
+   *(volatile uint32_t *)(rtg_base + REG_ZZ_INT_STATUS) = swap32(amiga_interrupts);
 
    // Only activate INT6 if we're transitioning from no interrupts to having interrupts
    if (amiga_interrupts != 0 && old_amiga_interrupts == 0) {
@@ -45,6 +54,11 @@ void amiga_interrupt_clear(uint32_t bit) {
    uint32_t old_amiga_interrupts = amiga_interrupts;
    amiga_interrupts &= ~bit;
 
+   // Update memory-mapped register for Amiga read-backs
+   // The Amiga reads REG_ZZ_INT_STATUS as big-endian; the ARM is little-endian,
+   // so we must swap32 (same as interrupt_thread and beta 21).
+   *(volatile uint32_t *)(rtg_base + REG_ZZ_INT_STATUS) = swap32(amiga_interrupts);
+
    // Only deactivate INT6 if we're transitioning from having interrupts to no interrupts
    if (amiga_interrupts == 0 && old_amiga_interrupts != 0) {
       DiscreteClear(REG0,FPGA_INT6); // set int6 to 0 (active high)
@@ -58,12 +72,30 @@ void ipl_interrupt_handler(void *CallBackRef, u32 Bank, u32 Status)
 
    XGpioPs *gpio=(XGpioPs *)CallBackRef;
 
-   read_irq=XGpioPs_ReadPin(gpio, PS_MIO_0)|(XGpioPs_ReadPin(gpio, PS_MIO_9)<<1)|(XGpioPs_ReadPin(gpio, PS_MIO_12)<<2);
+   //read_irq=XGpioPs_ReadPin(gpio, PS_MIO_0)|(XGpioPs_ReadPin(gpio, PS_MIO_9)<<1)|(XGpioPs_ReadPin(gpio, PS_MIO_12)<<2);
+   //  0 - 31, Bank 0 <-----
+   // 32 - 53, Bank 1
+   // 54 - 85, Bank 2
+   // 86 - 117 Bank 3
+uint32_t readreg = XGpioPs_ReadReg(gpio->GpioConfig.BaseAddr, XGPIOPS_DATA_RO_OFFSET);
+   read_irq=(( readreg          ) & (u32)1)   // bit  0 -> bit 0
+          | (( readreg >> ( 9-1)) & (u32)2)   // bit  9 -> bit 1
+          | (( readreg >> (12-2)) & (u32)4);  // bit 12 -> bit 2
+
    shared->irq=read_irq;
    shared->int_available=1;
    //	printf("Interrupt!\n");
 }
 volatile int read_reset=0;
+/* Every falling edge on n040RSTI, counted. The firmware drives that line itself
+ * (CPLD_RESET_ARM and the FPGA_RESET pulse), and read_reset is only cleared at the end of the
+ * reset sequence, so a late edge can start the whole thing over: the machine would then be
+ * resetting itself with nobody asking. Comparing this counter against the number of reset
+ * sequences served says which it is - one edge per sequence, or more. */
+volatile unsigned int reset_irq_count=0;
+/* Set while realcpu_reset_thread() owns the reset line: its own CPLD_RESET_ARM(0) pulls
+ * n040RSTI low (RESET_CPLD in the CPLD) and would otherwise be counted as a second guest reset. */
+volatile int reset_own_pulse=0;
 extern int cached_videomode;
 void reset_interrupt_handler(void *CallBackRef, u32 Bank, u32 Status)
 {
@@ -74,7 +106,13 @@ void reset_interrupt_handler(void *CallBackRef, u32 Bank, u32 Status)
    //	XGpioPs *gpio=(XGpioPs *)CallBackRef;
    //	if(XGpioPs_ReadPin(gpio, n040RSTI)==0) // hehehe if you read it, surely it is high...
    {
+      if(reset_own_pulse)
+         return;
       read_reset=1;
+      /* The pin reads high by the time this runs ("if you read it, surely it is high"), so the
+       * useful datum is the count: one edge per reset sequence, or several. */
+      reset_irq_count++;
+      printf("[IRQ] n040RSTI falling edge #%u\n", reset_irq_count);
 //      printf("[Core0] Reset detected!\n");
       cached_videomode=-1;
    }

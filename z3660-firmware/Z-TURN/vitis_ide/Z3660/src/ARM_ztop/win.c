@@ -1,5 +1,6 @@
 #include "win.h"
 #include "tabs.h"
+#include "layout.h"
 #include "list_button.h"
 #include "list_select.h"
 #include "slider.h"
@@ -165,7 +166,7 @@ void show_ztop(void)
    displayStringAt(Font,win.x+16+8,win.y+2,(uint8_t*)message,LEFT_MODE);
 
    FILLRECT(      win.x+6, win.y+win.t+TAB_HEIGHT+2, win.w-12,                        1, 0x00FFFFFF); // frame top edge
-   FILLRECT(      win.x+6, win.y+win.t+TAB_HEIGHT+2,        2, win.h-win.t-TAB_HEIGHT-9, 0x00FFFFFF); // frame left edge
+   FILLRECT(      win.x+6, win.y+win.t+TAB_HEIGHT+2,        2, win.h-win.t-TAB_HEIGHT-7, 0x00FFFFFF); // frame left edge
    FILLRECT(      win.x+7,       win.y+win.h-6, win.w-13,                             1, 0x00000000); // frame bottom edge
    FILLRECT(win.x+win.w-8, win.y+win.t+TAB_HEIGHT+3,        2, win.h-win.t-TAB_HEIGHT-8, 0x00000000); // frame right edge
 
@@ -199,10 +200,10 @@ void clear_screen(void)
 void init_win(void)
 {
    win.w=426;
-   win.h=200+8+16+16+16;
+   win.t=14; // window title height (the layout metrics need it before win.h)
+   win.h=lay_window_h(); // fits the tallest tab + the anchored button row
    win.x=(vs.vmode_hsize-win.w)/2;
    win.y=(vs.vmode_vsize-win.h)/2;
-   win.t=14; // window title height
 }
 void calculate_drag(int delta_x,int delta_y)
 {

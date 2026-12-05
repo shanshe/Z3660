@@ -17,11 +17,11 @@
 
 #include "video.h"
 #include "ax.h"
-#include "rtg/fonts.h"
+#include "z3660_rtg_lib/fonts.h"
 
-#include "rtg/zz_video_modes.h"
-#include "rtg/zzregs.h"
-#include "rtg/gfx.h"
+#include "z3660_rtg_lib/zz_video_modes.h"
+#include "z3660_rtg_lib/zzregs.h"
+#include "z3660_rtg_lib/gfx.h"
 #include "xaxivdma.h"
 #include "xclk_wiz.h"
 #include "memorymap.h"
@@ -29,6 +29,7 @@
 
 //#include "mpg/ff.h"
 #include <ff.h>
+#include <math.h>
 #include "mpg/pl_mpeg_player.h"
 #include "debug_console.h"
 
@@ -43,8 +44,9 @@ extern const char *bootmode_names[];
 extern int cached_videomode;
 extern int cached_colormode;
 extern int cached_scalemode;
-void write_rtg_register(uint16_t zaddr,uint32_t zdata);
-uint32_t read_rtg_register(uint16_t zaddr);
+extern volatile uint32_t custom_video_mode;   /* defined in rtg.c */
+void write_rtg_register(uint32_t zaddr, uint32_t zdata);
+uint32_t read_rtg_register(uint32_t zaddr);
 
 extern ZZ_VIDEO_STATE vs;
 extern XClk_Wiz clkwiz;
@@ -160,16 +162,14 @@ void set_pixelclock(zz_video_mode *mode);
 void set_palette(uint32_t zdata,uint16_t op_palette);
 void handle_cache_flush(uint32_t address,uint32_t size)
 {
-   (void)address;
-   (void)size;
 #ifndef NO_L1_CACHE_FLUSH
 #ifdef L1_CACHE_ENABLED
-   Xil_L1DCacheFlush();
+   Xil_L1DCacheFlushRange(address,size);
 #endif
 #endif
 #ifndef NO_L2_CACHE_FLUSH
 #ifdef L2_CACHE_ENABLED
-   Xil_L2CacheFlush();
+   Xil_L2CacheFlushRange(address,size);
 #endif
 #endif
    //	Xil_DCacheFlushRange((INTPTR) address, size);
@@ -807,7 +807,11 @@ int init_vdma_vid(int hsize, int vsize, int hdiv, int vdiv, uint32_t bufpos) {
    //printf("VDMA Config MM2S DRE: %d\n", Config->HasMm2SDRE);
 
    uint32_t stride = hsize * (Config->Mm2SStreamWidth >> 3);
-   if (vs.framebuffer_pan_width != 0 && vs.framebuffer_pan_width != (uint32_t)(hsize / hdiv)) {
+   /* Only trust the pan width when it can be a real bitmap pitch: at least as wide as the visible
+      width, and a sane number of pixels. A bogus value here - a byte reversed 1280 reads as 5 -
+      turns the stride into a few bytes per line and the picture comes out diagonal. */
+   if (vs.framebuffer_pan_width >= (uint32_t)(hsize / hdiv) && vs.framebuffer_pan_width <= 8192u &&
+       vs.framebuffer_pan_width != (uint32_t)(hsize / hdiv)) {
       stride = (vs.framebuffer_pan_width * (Config->Mm2SStreamWidth >> 3)) * stride_div;
    }
 
@@ -867,7 +871,8 @@ int init_vdma_irq(int hsize, int vsize, int hdiv, int vdiv, uint32_t bufpos) {
       return(status);
    }
    uint32_t stride = hsize * (Config->Mm2SStreamWidth >> 3);
-   if (vs.framebuffer_pan_width != 0 && vs.framebuffer_pan_width != (uint32_t)(hsize / hdiv)) {
+   if (vs.framebuffer_pan_width >= (uint32_t)(hsize / hdiv) && vs.framebuffer_pan_width <= 8192u &&
+       vs.framebuffer_pan_width != (uint32_t)(hsize / hdiv)) {
       stride = (vs.framebuffer_pan_width * (Config->Mm2SStreamWidth >> 3)) * stride_div;
    }
 
@@ -922,7 +927,7 @@ int init_vdma_ovl(int hsize, int vsize, int hdiv, int vdiv, uint32_t bufpos) {
    }
    debug_printf("Initializing VDMA for overlay with config at 0x%08lX, base address: 0x%08X\n", (uint32_t)OVL_Config, OVL_Config->BaseAddress);
    
-   // Agregar delay para permitir que el hardware se estabilice
+   // Add delay to allow the hardware to stabilize
    usleep(10000); // 10ms delay
    
    status = XAxiVdma_CfgInitialize(&vdma_ovl, OVL_Config, OVL_Config->BaseAddress);
@@ -1056,6 +1061,8 @@ void isr_video(void *dummy)
       }
       else
       {
+         /* The VDMA reads through the ACP, which is coherent at L2, so pushing the dirty L1 lines
+            into L2 is enough here. Do not flush L2 per vblank. */
 #ifndef NO_L1_CACHE_FLUSH
 #ifdef L1_CACHE_ENABLED
          Xil_L1DCacheFlush();
@@ -1219,7 +1226,7 @@ void video_system_init(zz_video_mode *mode, int hdiv, int vdiv) {
    set_pixelclock(mode);
    sii9022_init(mode);
    init_vdma_vid(mode->hres, mode->vres, hdiv, vdiv, (uint32_t)vs.framebuffer + vs.framebuffer_pan_offset);
-   init_vdma_ovl(mode->hres, mode->vres, 1, 1, RTG_BASE+0x06000000); // overlay always uses full res and 32-bit pixels, so hdiv=1, vdiv=1
+   init_vdma_ovl(mode->hres, mode->vres, 1, 1, (uintptr_t)RTG_BASE+0x06000000); // overlay always uses full res and 32-bit pixels, so hdiv=1, vdiv=1
    if(overlay_is_enabled)
       enable_overlay_on_next_vsync=1;
 }
@@ -1278,6 +1285,103 @@ void video_mode_init(int mode, int scalemode, int colormode) {
    vs.framebuffer_size=vmode->hres*vmode->vres*size;
    vs.split_pos = 1; // force update slpit_pos from split_request_pos and write to videoformatter
    printf("video mode: %dx%d %d bit color, %d Hz\n", vmode->hres, vmode->vres, colormode == MNTVA_COLOR_15BIT?15:size*8, vmode->vhz);
+}
+
+void set_custom_vmode_param(uint32_t param, uint32_t data)
+{
+   /* Replicates the ZZ_CUSTOM_VIDMODE_DATA handler from beta 21 (rtg.c): fills
+    * temp_preset_video_mode field by field and, when VMODE_PARAM_PHZ arrives,
+    * computes the pixel clock and copies the mode to preset_video_modes[custom_video_mode]. */
+   switch (param) {
+      case VMODE_PARAM_HRES:
+         temp_preset_video_mode.hres = data;
+         break;
+      case VMODE_PARAM_VRES:
+         temp_preset_video_mode.vres = data;
+         break;
+      case VMODE_PARAM_HSTART:
+         temp_preset_video_mode.hstart = data;
+         break;
+      case VMODE_PARAM_HEND:
+         temp_preset_video_mode.hend = data;
+         break;
+      case VMODE_PARAM_HMAX:
+         temp_preset_video_mode.hmax = data;
+         break;
+      case VMODE_PARAM_VSTART:
+         temp_preset_video_mode.vstart = data;
+         break;
+      case VMODE_PARAM_VEND:
+         temp_preset_video_mode.vend = data;
+         break;
+      case VMODE_PARAM_VMAX:
+         temp_preset_video_mode.vmax = data;
+         break;
+      case VMODE_PARAM_POLARITY:
+         temp_preset_video_mode.polarity = data;
+         break;
+      case VMODE_PARAM_PHZ: {
+         zz_video_mode *tpvm = &temp_preset_video_mode;
+         float phz = data;
+         if (phz < 1e6)
+            return;
+         debug_printf("pixelclock %ld Hz\n", (uint32_t)phz);
+         uint32_t mul = 1;
+         uint32_t div = 1;
+         uint32_t div2 = 1;
+         float min_error = 1e6;
+         for (uint32_t mul_temp = 1; mul_temp < 63; mul_temp++) {
+            for (int div1 = 1; div1 <= 8; div1++) {
+               int div2_temp = (((float)mul_temp) * 100.e6) / (((float)div1) * phz);
+               if ((div2_temp > 0) && (div2_temp < 128)
+                 && (((mul_temp * 100) / div1) < 3200)  // VCO < 3200 MHz
+                 && (((mul_temp * 100) / div1) >= 800)  // VCO > 1000 MHz
+                 ) {
+                  float error = fabs(phz - mul_temp * 100.e6 / (div1 * div2_temp));
+                  if (error < min_error) {
+                     min_error = error;
+                     mul = mul_temp;
+                     div = div1;
+                     div2 = div2_temp;
+                  }
+               }
+            }
+         }
+         uint32_t phz_int = mul * 100.e6 / (div * div2);
+         printf("Best mode: PixelClock=%ld,mul=%ld, div=%ld, div2=%ld\n", phz_int, mul, div, div2);
+         tpvm->phz  = phz_int;
+         tpvm->mhz  = (int16_t)(phz_int * 1.e-6 + 0.5);
+         tpvm->vhz  = (int16_t)(((float)phz_int) / ((float)(tpvm->hmax * tpvm->vmax)) + 0.5);
+         tpvm->hdmi = 1;
+         tpvm->mul  = mul;
+         tpvm->div  = div;
+         tpvm->div2 = div2;
+         if ((cached_preset_video_mode.hres     != tpvm->hres)
+          || (cached_preset_video_mode.vres     != tpvm->vres)
+          || (cached_preset_video_mode.hstart   != tpvm->hstart)
+          || (cached_preset_video_mode.hend     != tpvm->hend)
+          || (cached_preset_video_mode.hmax     != tpvm->hmax)
+          || (cached_preset_video_mode.vstart   != tpvm->vstart)
+          || (cached_preset_video_mode.vend     != tpvm->vend)
+          || (cached_preset_video_mode.vmax     != tpvm->vmax)
+          || (cached_preset_video_mode.polarity != tpvm->polarity)
+          || (cached_preset_video_mode.phz      != tpvm->phz)
+          || (cached_preset_video_mode.mhz      != tpvm->mhz)
+          || (cached_preset_video_mode.vhz      != tpvm->vhz)
+          || (cached_preset_video_mode.hdmi     != tpvm->hdmi)
+          || (cached_preset_video_mode.mul      != tpvm->mul)
+          || (cached_preset_video_mode.div      != tpvm->div)
+          || (cached_preset_video_mode.div2     != tpvm->div2)
+           )
+            cached_videomode = -1;
+         // save this video mode as cached version
+         memcpy(&cached_preset_video_mode, tpvm, sizeof(temp_preset_video_mode));
+         memcpy(&preset_video_modes[custom_video_mode], tpvm, sizeof(temp_preset_video_mode));
+         break;
+      }
+      default:
+         break;
+   }
 }
 
 void update_hw_sprite(uint8_t *data, int double_sprite, int hires_sprite)

@@ -3,10 +3,10 @@
 
 #include "coremark.h"
 
-// Declaración de la función wrapper para nuestro sistema
+// Declaration of the wrapper function for our system
 int coremark_run(float *return_value);
 
-// Estas funciones ahora están definidas en coremark_port.c
+// These functions are now defined in coremark_port.c
 void start_time(void);
 void stop_time(void);
 CORE_TICKS get_time(void);

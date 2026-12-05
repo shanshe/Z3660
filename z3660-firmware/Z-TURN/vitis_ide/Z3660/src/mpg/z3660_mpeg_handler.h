@@ -1,8 +1,8 @@
 /*
  * z3660_mpeg_handler.h - Header for Z3660 MPEG decoder handler
  * 
- * Definiciones para la comunicación entre el Amiga (68k) y el ARM
- * para la decodificación de video MPEG usando FIFO.
+ * Definitions for communication between the Amiga (68k) and the ARM
+ * for MPEG video decoding using FIFO.
  */
 
 #ifndef Z3660_MPEG_HANDLER_H
@@ -15,14 +15,14 @@ int z3660_mpeg_process_command(uint32_t command);
 int z3660_mpeg_handler_init(void);
 void z3660_mpeg_sync_fifo_registers(void);
 
-// Comandos para el ARM (deben coincidir con el lado 68k)
+// Commands for the ARM (must match the 68k side)
 #define ARM_CMD_NONE            0
 #define ARM_CMD_INIT            1
 #define ARM_CMD_PROCESS         2
 #define ARM_CMD_RESET           3
 #define ARM_CMD_CLOSE           5
 
-// Estados del decodificador
+// Decoder states
 #define ARM_STATUS_READY        0x00
 #define ARM_STATUS_BUSY         0x01
 #define ARM_STATUS_ERROR        0x02

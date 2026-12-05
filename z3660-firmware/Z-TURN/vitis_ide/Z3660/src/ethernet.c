@@ -95,8 +95,8 @@ uint32_t PhyAddr=0;
 
 typedef char EthernetFrame[XEMACPS_MAX_VLAN_FRAME_SIZE_JUMBO] __attribute__ ((aligned(64)));
 
-volatile char* TxFrame = (char*)(RTG_BASE+TX_FRAME_ADDRESS);      /* Transmit buffer */
-volatile char* RxFrame = (char*)(RTG_BASE+RX_FRAME_ADDRESS);      /* Receive buffer */
+volatile char* TxFrame = NULL; /* Transmit buffer */
+volatile char* RxFrame = NULL; /* Receive buffer */
 
 /*
  * Buffer descriptors are allocated in uncached memory. The memory is made
@@ -178,6 +178,12 @@ void xEmacPsClkSetup(XEmacPs *EmacPsInstancePtr, uint16_t EmacPsIntrId, int link
 static XEmacPs_Bd *BdRxPtr;
 
 int init_ethernet_buffers() {
+   if(TxFrame == NULL) {
+      TxFrame = (char*)(TX_FRAME_ADDRESS);
+   }
+   if(RxFrame == NULL) {
+      RxFrame = (char*)(RX_FRAME_ADDRESS);
+   }
    XEmacPs* EmacPsInstancePtr = &EmacPsInstance;
    XEmacPs_Bd BdTemplate;
 
@@ -187,8 +193,8 @@ int init_ethernet_buffers() {
 
    int Status = XEmacPs_BdRingCreate(&(XEmacPs_GetRxRing
          (EmacPsInstancePtr)),
-         RTG_BASE+RX_BD_LIST_START_ADDRESS,
-         RTG_BASE+RX_BD_LIST_START_ADDRESS,
+         (uintptr_t)RX_BD_LIST_START_ADDRESS,
+         (uintptr_t)RX_BD_LIST_START_ADDRESS,
          XEMACPS_BD_ALIGNMENT,
          RXBD_CNT);
    if (Status != XST_SUCCESS) {
@@ -209,8 +215,8 @@ int init_ethernet_buffers() {
    // Create the TxBD ring
    Status = XEmacPs_BdRingCreate(&(XEmacPs_GetTxRing
          (EmacPsInstancePtr)),
-         RTG_BASE+TX_BD_LIST_START_ADDRESS,
-         RTG_BASE+TX_BD_LIST_START_ADDRESS,
+         (uintptr_t)TX_BD_LIST_START_ADDRESS,
+         (uintptr_t)TX_BD_LIST_START_ADDRESS,
          XEMACPS_BD_ALIGNMENT,
          TXBD_CNT);
    if (Status != XST_SUCCESS) {
@@ -301,11 +307,11 @@ int ethernet_init() {
     * address range that starts at address 0x0FF00000 is made uncached.
     */
 
-   //Xil_SetTlbAttributes(RTG_BASE+TX_BD_LIST_START_ADDRESS, STRONG_ORDERED);
-   //Xil_SetTlbAttributes(RTG_BASE+TX_FRAME_ADDRESS, STRONG_ORDERED);
-   //Xil_SetTlbAttributes(RTG_BASE+RX_BACKLOG_ADDRESS, STRONG_ORDERED);
-   //Xil_SetTlbAttributes(RTG_BASE+RX_FRAME_ADDRESS, 0xc02);
-   //Xil_SetTlbAttributes(RTG_BASE+TX_FRAME_ADDRESS, 0xc02);
+   //Xil_SetTlbAttributes(TX_BD_LIST_START_ADDRESS, STRONG_ORDERED);
+   //Xil_SetTlbAttributes(TX_FRAME_ADDRESS, STRONG_ORDERED);
+   //Xil_SetTlbAttributes(RX_BACKLOG_ADDRESS, STRONG_ORDERED);
+   //Xil_SetTlbAttributes(RX_FRAME_ADDRESS, 0xc02);
+   //Xil_SetTlbAttributes(TX_FRAME_ADDRESS, 0xc02);
 
    XEmacPs_SetMdioDivisor(EmacPsInstancePtr, MDC_DIV_224);
 
@@ -411,6 +417,7 @@ void ethernet_task() {
    case ETH_TASK_INIT: {
       // init_ethernet_buffers() also starts EmacPS
       uint16_t status = init_ethernet_buffers();
+//      printf("EMAC: init_ethernet_buffers() OK\n");
       if (status != XST_SUCCESS) {
          printf("EMAC: init_ethernet_buffers() error\n");
       }
@@ -548,7 +555,7 @@ static void xEmacPsRecvHandler(void *Callback)
 
          if (frames_backlog<FRAME_MAX_BACKLOG) {
             // copy the frame to the backlog (frames that amiga hasn't fetched yet)
-            uint8_t* frame_bl_ptr = (uint8_t*)(RTG_BASE+RX_BACKLOG_ADDRESS+frames_backlog*FRAME_SIZE);
+            uint8_t* frame_bl_ptr = (uint8_t*)(RX_BACKLOG_ADDRESS+frames_backlog*FRAME_SIZE);
             memcpy(frame_bl_ptr+RX_FRAME_PAD, frame_ptr, rx_bytes);
             if(rx_bytes>FRAME_SIZE)
                printf("rx_bytes>FRAME_SIZE!!! <--------------------");
@@ -593,7 +600,12 @@ static void xEmacPsRecvHandler(void *Callback)
 }
 
 volatile uint8_t* ethernet_current_receive_ptr() {
-   return((volatile uint8_t*)(RX_BACKLOG_ADDRESS+frames_received_from_backlog*FRAME_SIZE));
+   /* Returns the OFFSET relative to the card base (as in 785f7cb).
+    * RX_BACKLOG_ADDRESS already includes rtg_base (absolute), so we subtract it
+    * to return the offset. The Amiga (device.c frame_proc) adds ZZ3660_REGS,
+    * and ethernet_receive_frame() adds rtg_base. If we returned the absolute
+    * address, both would double-add and read garbage. */
+   return((volatile uint8_t*)(RX_BACKLOG_ADDRESS - rtg_base + frames_received_from_backlog*FRAME_SIZE));
 }
 
 int ethernet_get_backlog() {
@@ -601,7 +613,7 @@ int ethernet_get_backlog() {
 }
 
 int ethernet_receive_frame() {
-   volatile uint8_t* frm = ethernet_current_receive_ptr()+RTG_BASE;
+   volatile uint8_t* frm = ethernet_current_receive_ptr()+(uintptr_t)rtg_base;
    //   printf("ethernet_receive_frame: %d bytes: %d serial: %d frames_backlog %d\n", frames_received_from_backlog, frm[0]<<8|frm[1], frm[2]<<8|frm[3],frames_backlog);
    /*
    int frame_size=frm[0]<<8|frm[1];
@@ -623,7 +635,7 @@ int ethernet_receive_frame() {
          // fake the frame serial (so Amiga doesn't check this frame again)
          uint8_t old_serial_0=frm[2];
          uint8_t old_serial_1=frm[3];
-         frm = ethernet_current_receive_ptr()+RTG_BASE;
+         frm = ethernet_current_receive_ptr()+(uintptr_t)rtg_base;
          frm[2]=old_serial_0;
          frm[3]=old_serial_1;
 
@@ -1029,6 +1041,7 @@ uint16_t ethernet_send_frame(uint16_t frame_size) {
    XEmacPs_Bd *BdTxPtr;
 
    if (ethernet_task_state != ETH_TASK_READY) {
+      printf("ethernet_task_state != ETH_TASK_READY\n");
       return(1);
    }
 
@@ -1037,8 +1050,8 @@ uint16_t ethernet_send_frame(uint16_t frame_size) {
 //   Xil_DCacheInvalidateRange((UINTPTR)TxFrame, sizeof(EthernetFrame));
    Xil_L1DCacheFlushRange((UINTPTR)TxFrame, sizeof(EthernetFrame));
    Xil_L2CacheFlushRange((UINTPTR)TxFrame, sizeof(EthernetFrame));
-
-   //   printf("ethernet_send_frame: %lu %d\n",old_frames_tx,frame_size);
+   if(debug_console.debug_ethernet)
+      printf("ethernet_send_frame: %lu %d\n",old_frames_tx,frame_size);
    /*
    for (int y=0; y<frame_size; y++) {
       printf("%02x",TxFrame[y]);
@@ -1078,7 +1091,7 @@ uint16_t ethernet_send_frame(uint16_t frame_size) {
    DEBUG_ETHERNET("BdTxPtr:0x%08lx\n",(uint32_t)BdTxPtr);
    uint32_t counter = 0;
    while (old_frames_tx == FramesTx) {
-      usleep(100);
+      xc3_usleep(100);
       counter++;
       // 1ms
       if (counter>10) {

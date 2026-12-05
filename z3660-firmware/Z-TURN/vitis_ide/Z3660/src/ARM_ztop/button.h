@@ -23,20 +23,35 @@ extern uint32_t fb_pitch;
 #define BUTTON(t) do {\
    FILLRECT( t->x+1, t->y+1, t->w-1, t->h-1, 0x00A8A8A8);           \
    FILLRECT(   t->x,   t->y,   t->w,      1, 0x00FFFFFF);           \
-   FILLRECT(   t->x, t->y+1,      1, t->h-1, 0x00FFFFFF);           \
-   FILLRECT( t->x+1, t->y+1,      1, t->h-2, 0x00FFFFFF);           \
+   FILLRECT(   t->x, t->y+1,      1, t->h  , 0x00FFFFFF);           \
+   FILLRECT( t->x+1, t->y+1,      1, t->h-1, 0x00FFFFFF);           \
    Font->BackColor=0x00A8A8A8;                                      \
    Font->TextColor=0x00000000;                                      \
    displayStringAt(Font,t->x+8,t->y+2,(uint8_t*)t->text,LEFT_MODE); \
-   FILLRECT(   t->x+t->w, t->y+1,    1, t->h-1, 0x00000000);        \
-   FILLRECT( t->x+t->w-1, t->y+2,    1, t->h-2, 0x00000000);        \
+   FILLRECT(   t->x+t->w, t->y  ,    1, t->h  , 0x00000000);        \
+   FILLRECT( t->x+t->w-1, t->y+1,    1, t->h-1, 0x00000000);        \
    FILLRECT(      t->x+1, t->y+t->h, t->w,      1, 0x00000000);     \
    if(t->disabled) {                                                \
-      for(int i=0;i<t->w;i++)                                       \
-         for(int j=0;j<t->h;j++) {                                  \
-            uint16_t* dp =(uint16_t*)( fb + ((t->y+j) * fb_pitch)); \
-            if(((i+j)&1)==0)                                        \
-               dp[t->x+i]=0x0000;}                                  \
+      /* Checkerboard "disabled": write pixels sized to vs.colormode. */     \
+      if(vs.colormode==MNTVA_COLOR_16BIT565 || vs.colormode==MNTVA_COLOR_15BIT){     \
+         for(int i=0;i<t->w;i++)                                    \
+            for(int j=0;j<t->h;j++) {                               \
+               uint16_t* dp =(uint16_t*)( fb + ((t->y+j) * fb_pitch)); \
+               if(((i+j)&1)==0)                                     \
+                  dp[t->x+i]=0x0000;}                               \
+      } else if(vs.colormode==MNTVA_COLOR_32BIT){                   \
+         for(int i=0;i<t->w;i++)                                    \
+            for(int j=0;j<t->h;j++) {                               \
+               uint32_t* dp =fb + ((t->y+j) * fb_pitch);            \
+               if(((i+j)&1)==0)                                     \
+                  dp[t->x+i]=0xFF000000;}                          \
+      } else {                                                       \
+         for(int i=0;i<t->w;i++)                                    \
+            for(int j=0;j<t->h;j++) {                               \
+               uint8_t* dp =(uint8_t*)(((uint8_t*)fb) + ((t->y+j) * fb_pitch * 4));      \
+               if(((i+j)&1)==0)                                     \
+                  dp[t->x+i]=0x00;}                                \
+      }                                                             \
    } }while(0)
 #define BUTTON_PRESSED(t) do {\
    FILLRECT( t->x+1, t->y+1, t->w-1, t->h-1, 0x006088BE); \
@@ -56,6 +71,7 @@ void recalculate_coords_buttons(void);
 void init_buttons(void);
 
 void paint_b_apply_screen(void);
+void paint_b_apply_all_info(void);
 void paint_b_apply_boot_mode(void);
 void paint_b_apply_all_boot(void);
 void paint_b_apply_scsi(void);

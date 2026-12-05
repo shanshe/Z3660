@@ -34,8 +34,8 @@ extern CheckBox *cb_monitor_switch_SEL_level;
 #define CHECKBOX(t,checked) do {\
 	FILLRECT( t->x+3, t->y+2, t->w-6, t->h-2, 0x00A8A8A8); \
 	FILLRECT(   t->x,   t->y,   t->w,      1, 0x00FFFFFF); \
-	FILLRECT(   t->x, t->y+1,      1, t->h-1, 0x00FFFFFF); \
-	FILLRECT( t->x+1, t->y+1,      1, t->h-2, 0x00FFFFFF); \
+	FILLRECT(   t->x, t->y+1,      1, t->h  , 0x00FFFFFF); \
+	FILLRECT( t->x+1, t->y+1,      1, t->h-1, 0x00FFFFFF); \
 	Font->BackColor=0x00A8A8A8; \
 	Font->TextColor=0x00000000; \
 	if(checked) \

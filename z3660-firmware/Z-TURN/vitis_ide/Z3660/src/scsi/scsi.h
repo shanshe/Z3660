@@ -72,7 +72,16 @@
 #define FS_IDENTIFIER 0x46534844
 
 #define PISCSI_DRIVER_OFFSET 0x1000
+/*
+ * Offset of z3660_scsi.device inside z3660_scsi.rom (the shared autoconfig ROM:
+ * bootrom + SCSI driver + floppy driver). Must match PISCSI_DRIVER_OFFSET in
+ * scsi/makerom.c of z3660_dev_drivers, which lays the ROM out. Right after this
+ * driver comes z3660_floppy.device at PIFLP_DRIVER_OFFSET (see floppy/floppy.h):
+ * the driver is 8120 bytes, so 0x1000 + 8120 = 0x2FB8 < 0x3000, no overlap.
+ */
 #define NUM_FILESYSTEMS 32
+
+#define PISCSI_MAX_FASTSEEK_ITEMS 1024
 
 typedef struct piscsi_dev_ {
     uint32_t c;
@@ -89,7 +98,7 @@ typedef struct piscsi_dev_ {
     struct RigidDiskBlock *rdb;
     // Fast-seek link map table: [size][ncl,tcl]...[0], so N items cover
     // (N - 2) / 2 fragments.  256 items = 127 fragments.
-    DWORD SeekTbl[256];
+    DWORD SeekTbl[PISCSI_MAX_FASTSEEK_ITEMS];
     uint32_t pb_addres[16];
 } PISCSI_DEV;
 typedef struct hunk_reloc_ {
@@ -107,6 +116,18 @@ typedef struct hunk_info_ {
     uint32_t reloc_hunks;
     uint32_t *hunk_offsets;
     uint32_t *hunk_sizes;
+    /* How many entries hunk_offsets[]/hunk_sizes[] actually hold. num_hunks only describes what
+     * the HUNK_HEADER claims, and a filesystem handler has no header at all, so the arrays are
+     * grown on demand (see hunk_grow()). */
+    uint32_t alloc_hunks;
+    /* Where the BSS hunk lands and how big it is. The loader copies the driver
+     * image verbatim, so the BSS region in memory ends up covered by whatever
+     * bytes follow it in the file -- the BSS hunk's own symbol table. Nobody
+     * zeroes it, and there is no crt0 here to do it, so a driver whose globals
+     * assume zero (a static pointer checked against NULL, a counter) starts out
+     * full of junk. Callers must memset this range after the copy. */
+    uint32_t bss_offset;
+    uint32_t bss_size;
 } HUNK_INFO;
 int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *r, int debug);
 int load_lseg(PISCSI_DEV *d, uint8_t **buf_p, HUNK_INFO *i, HUNK_RELOC *relocs, uint32_t block_size);
@@ -308,6 +329,11 @@ PISCSI_DEV *piscsi_get_dev(uint8_t index);
 
 void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type);
 uint32_t handle_piscsi_read(uint32_t addr, uint8_t type);
+
+/* Used by the floppy code too: the ADF boot nodes are given a file system from
+ * this list, the same one the hard disk partitions get. */
+extern PISCSI_FS filesystems[NUM_FILESYSTEMS];
+extern uint8_t   piscsi_num_fs;
 
 void piscsi_find_filesystems(PISCSI_DEV *d);
 void piscsi_refresh_drives();

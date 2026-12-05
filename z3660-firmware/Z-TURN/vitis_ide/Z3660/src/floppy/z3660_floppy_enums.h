@@ -61,6 +61,46 @@ enum floppy_cmds {
     PIFLP_CMD_EJECT        = 0x488,
     PIFLP_CMD_DRIVER       = 0x48C,  // load Driver
 
+    // Boot-ROM DosNode iteration (mirrors the SCSI PiSCSI{GetPart,GetPrio,
+    // NextPart} + rom_partition[] machinery). The ARM builds one dos.library
+    // MakeDosNode packet per floppy slot while handling PIFLP_CMD_DRIVER, and
+    // the boot ROM walks them with these three registers: ask for the current
+    // slot's packet, ask for its boot priority, then advance. The packets are
+    // produced even when no ADF is mounted: the slot exists, the disk does not
+    // (disk_inserted = 0), which is what lets the boot ROM create the units
+    // without mounting anything.
+    PIFLP_CMD_GETPART      = 0x490,  // pointer to current slot's DosNode packet (0 = no more)
+    PIFLP_CMD_GETPRIO      = 0x494,  // boot priority of current slot
+    PIFLP_CMD_NEXTPART     = 0x498,  // advance to the next slot
+    PIFLP_CMD_SETFSH       = 0x49C,  // DeviceNode the boot ROM built for the current
+                                     // slot; the ARM writes the file system handler in
+
+    // Mount/eject on request, driven from the on-screen menu.
+    //
+    // The menu picks a unit and an ADF index from the config; the ARM does the
+    // file work, because the Amiga side cannot reach the SD card. Nothing is
+    // persisted and nothing is restarted: the image lives until power-off.
+    //
+    //   write PIFLP_CMD_MOUNT with (unit << 16) | adf_index
+    //        -> ARM opens config.adf[adf_index] into that unit
+    //   write PIFLP_CMD_UNMOUNT with the unit
+    //        -> ARM closes it, the drive reports empty
+    //
+    // Reading PIFLP_CMD_MOUNT back returns 0 on success, non-zero on failure.
+    PIFLP_CMD_MOUNT        = 0x4E0,  // (unit << 16) | adf index -> mount that ADF
+    PIFLP_CMD_UNMOUNT      = 0x4E4,  // unit -> eject
+    PIFLP_CMD_MOUNT_RESULT = 0x4E8,  // last mount result (0 = ok)
+
+    // Global change counter: bumped on EVERY mount/eject, whichever unit.
+    //
+    // PIFLP_CMD_CHANGE is per unit and needs the unit selected first, so
+    // reading it means writing PIFLP_CMD_DRVNUM -- and that register is shared
+    // state. That is fine from begin_io (one command at a time) but not from a
+    // polling task, which would race the driver mid-transfer. This one has no
+    // state at all: read it, and if it moved, something happened; only then is
+    // it worth selecting each unit and looking closer.
+    PIFLP_CMD_CHANGE_GLOBAL = 0x4EC,
+
     // Per-unit block size registers (like SCSI)
     PIFLP_CMD_BLOCKSIZE0   = 0x4A0,
     PIFLP_CMD_BLOCKSIZE1   = 0x4A4,

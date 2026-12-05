@@ -9,7 +9,7 @@
 #define SRC_SII9022_INIT_H_
 
 #include "xil_types.h"
-#include "../rtg/zz_video_modes.h"
+#include "z3660_rtg_lib/zz_video_modes.h"
 #include "xiicps.h"
 
 int iic_write_8(uint8_t a,uint8_t data);

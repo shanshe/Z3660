@@ -8,15 +8,10 @@
 #include <xparameters.h>
 #include "main.h"
 #include "lwip.h"
-#ifdef USE_RTOS
-#include "FreeRTOS.h"
-#include "task.h"
-#include "lwip/sys.h"
-#include "arch/sys_arch.h"
-#endif
+#include "memorymap.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include "rtg/fonts.h"
+#include "z3660_rtg_lib/fonts.h"
 #include "config_file.h"
 #include "xtime_l.h"
 #include "xil_mmu.h"
@@ -34,7 +29,7 @@
 #include "coremark/coremark_port.h"
 #include "ff.h"
 #include "video.h"
-#include "rtg/zz_video_modes.h"
+#include "z3660_rtg_lib/zz_video_modes.h"
 
 #include "mpg/pl_mpeg.h"
 
@@ -55,7 +50,7 @@ void feed_plm_buffer(plm_buffer_t *buffer, FIL *fil, uint32_t position) {
         f_lseek(fil, position);
     }
     
-    uint8_t read_buffer[4096]; // Leer 4KB
+    uint8_t read_buffer[4096]; // Read 4KB
     UINT bytes_read;
     
     // Read data from file and feed PL_MPEG buffer
@@ -71,12 +66,12 @@ void feed_plm_buffer(plm_buffer_t *buffer, FIL *fil, uint32_t position) {
 void my_plm_buffer_load_callback(plm_buffer_t *buffer, void *user) {
     fifo_file_wrapper_t *wrapper = (fifo_file_wrapper_t *)user;
     
-    // Verificar si hemos llegado al final del archivo
+    // Check whether we have reached the end of the file
     if (wrapper->current_pos >= wrapper->file_size) {
         static int eof_count = 0;
         eof_count++;
         
-        // Solo mostrar el mensaje las primeras veces para evitar spam
+        // Only show the message the first few times to avoid spam
         if (eof_count < 5) {
 //            printf("[PLM BUFFER] End of file reached, no more data available (%d)\n", eof_count);
         } else if (eof_count % 100 == 0) {
@@ -87,11 +82,11 @@ void my_plm_buffer_load_callback(plm_buffer_t *buffer, void *user) {
         return;
     }
     
-    // Limitar la frecuencia de llamadas para evitar bucle infinito
+    // Limit the call frequency to avoid an infinite loop
     static uint32_t call_count = 0;
     call_count++;
     
-    if (call_count % 10 != 0) { // Solo procesar cada 10ma llamada
+    if (call_count % 10 != 0) { // Only process every 10th call
         return;
     }
     
@@ -122,6 +117,7 @@ void test_tab_timings(void);
 void ns_repaint(void);
 extern void *(memcpy_neon)(void * s1, const void * s2, u32 n);
 void configure_clk(int clk, int verbose, int emu);
+extern int timing_selected;
 
 server_t server=GITHUB_SERVER;
 unsigned int cpufreq_values[FREQ_NUM]={
@@ -144,7 +140,7 @@ unsigned int cpufreq_values[FREQ_NUM]={
 };
 
 extern ZZ_VIDEO_STATE vs;
-extern int original_h;
+extern uint16_t original_h;
 #define NO_SCALE 0
 int line=0;
 int screen_width=800;
@@ -467,7 +463,7 @@ void test_video_plmpeg_with_fps(int show_fps_param)
    print_hdmi_ln(0,message,1);
    printf("%s\n",message);
    
-   // Crear wrapper FIFO para PL_MPEG usando buffer
+   // Create FIFO wrapper for PL_MPEG using buffer
    fifo_file_wrapper_t wrapper;
    wrapper.real_file = &fil;
    wrapper.file_size = f_size(&fil);
@@ -568,7 +564,7 @@ void test_video_plmpeg_with_fps(int show_fps_param)
          // Update FPS calculation
          XTime current_time;
          XTime_GetTime(&current_time);
-         if (current_time - last_time >= (counts_per_second / 2)) { // 500ms en ticks de XTime
+         if (current_time - last_time >= (counts_per_second / 2)) { // 500ms in XTime ticks
             float instant_fps = (float)frames_in_interval * (float)counts_per_second / (float)(current_time - last_time);
             
             // Add to FPS history
@@ -821,9 +817,11 @@ uint32_t arm_read_long(uint32_t address, int *timeout)
 #define ps_read_byte(A,T) ((arm_read_amiga_byte(A,T)>>((3-(A&3))*8))&0xFF)
 #define ps_write_byte(A,D,T) arm_write_amiga_byte(A,(D&0xFF)<<((3-(A&3))*8),T)
 
+uint32_t arm_bus_reads=0;   // diagnostic: how many cycles the ARM has bus-mastered
 uint32_t arm_read_amiga_byte(uint32_t address, int *timeout)
 {
 //   while(read_reg(REG5)&0x80000000);        // previous write ack
+   arm_bus_reads++;
    *timeout=100000;
    while(READ_NBG_ARM()!=0);
    uint32_t bank=(address>>24)&0xFF;
@@ -848,38 +846,41 @@ uint32_t arm_read_amiga_byte(uint32_t address, int *timeout)
 char message[300]={0};
 void handle_cache_flush(uint32_t address,uint32_t size);
 extern ZZ_VIDEO_STATE vs;
-void copy_rect_16_mobotest(int line)
+void copy_rect_16_mobotest(int l)
 {
 #define LINE_MAX_FONT ((int)((vs.vmode_vsize/Font->Height) - 1))
-   int delta=(line-LINE_MAX_FONT)*Font->Height;
-   uint32_t h = vs.vmode_vsize - delta;
-   uint32_t w = vs.vmode_hsize;
+   int delta=(l-LINE_MAX_FONT+1)*Font->Height;
+   uint16_t h = vs.vmode_vsize - delta;
+   uint16_t w = vs.vmode_hsize;
    uint16_t *dp=(uint16_t *)(FRAMEBUFFER_ADDRESS);
    uint16_t *sp=(uint16_t *)(FRAMEBUFFER_ADDRESS+delta*w*2);
+   // copy the visible area to the top of the screen
    for (uint16_t y_line = 0; y_line < h; y_line++,dp += w,sp += w)
       memcpy_neon(dp, sp, w * 2);
+   // clear the rest of the screen below the copied area
    for (uint16_t y_line = h; y_line < vs.vmode_vsize; y_line++,dp += w)
       memset(dp, 0, w * 2);
 }
-void copy_rect_32_mobotest(int line)
+void copy_rect_32_mobotest(int l)
 {
-#define LINE_MAX_FONT ((int)((vs.vmode_vsize/Font->Height) - 1))
-   int delta=(line-LINE_MAX_FONT)*Font->Height;
-   uint32_t h = vs.vmode_vsize - delta;
-   uint32_t w = vs.vmode_hsize;
+   int delta=(l-LINE_MAX_FONT+1)*Font->Height;
+   uint16_t h = vs.vmode_vsize - delta;
+   uint16_t w = vs.vmode_hsize;
    uint32_t *dp=(uint32_t *)(FRAMEBUFFER_ADDRESS);
    uint32_t *sp=(uint32_t *)(FRAMEBUFFER_ADDRESS+delta*w*4);
-   for (uint32_t y_line = 0; y_line < h; y_line++,dp += w,sp += w)
+   // copy the visible area to the top of the screen
+   for (uint16_t y_line = 0; y_line < h; y_line++,dp += w,sp += w)
       memcpy_neon(dp, sp, w * 4);
-   for (uint32_t y_line = h; y_line < vs.vmode_vsize; y_line++,dp += w)
+   // clear the rest of the screen below the copied area
+   for (uint16_t y_line = h; y_line < vs.vmode_vsize; y_line++,dp += w)
       memset(dp, 0, w * 4);
 }
-inline void copy_rect_mobotest(int line)
+inline void copy_rect_mobotest(int l)
 {
-   if(vs.video_mode==MNTVA_COLOR_16BIT565)
-      copy_rect_16_mobotest(line);
+   if(vs.colormode==MNTVA_COLOR_16BIT565)
+      copy_rect_16_mobotest(l);
    else
-      copy_rect_32_mobotest(line);
+      copy_rect_32_mobotest(l);
 }
 
 void print_hdmi(int xpos, char *message)
@@ -894,12 +895,13 @@ void print_hdmi(int xpos, char *message)
 void print_hdmi_ln(int xpos, char *message, int line_inc)
 {
    print_hdmi(xpos,message);
-   line+=line_inc;
-   if(line>LINE_MAX_FONT)
+   while(line_inc>0)
    {
-      copy_rect_mobotest(line);
-      line=LINE_MAX_FONT;
-      line--;
+      if(line==LINE_MAX_FONT)
+         copy_rect_mobotest(LINE_MAX_FONT);
+      else
+         line++;
+      line_inc--;
    }
 //   handle_cache_flush(((uint32_t)vs.framebuffer) + vs.framebuffer_pan_offset,vs.framebuffer_size);
 //   while(video_formatter_read(0)==1) //wait vblank
@@ -1274,86 +1276,15 @@ void mobo_change_jumpers(int reg6)
    print_hdmi_ln(x,message,2);
    printf("%s\n",message);
 }
-void mobotest(int sw1_is_down)
+/*
+ * Amiga bus and memory test. It runs at boot when enable_test is YES or MIN
+ * in z3660cfg.txt (or in the selected preset), when an earlier stage failed,
+ * and also when the user forces it with 'T' on the boot screen (update_sd()).
+ * It leaves the OVL line restored, so it can be called again before the Amiga
+ * is started.
+ */
+void amiga_memory_test(void)
 {
-   for(int i=0x180;i<0x200;i++) // RTG force no cache
-      Xil_SetTlbAttributes(i*0x100000UL,NORM_NONCACHE);
-
-   vs.sprite_x_base = 3000;
-   vs.sprite_y_base = 3000;
-   do_update_hw_sprite_pos(vs.sprite_x_base, vs.sprite_y_base);
-   video_formatter_write((vs.sprite_y_adj << 16) | vs.sprite_x_adj, MNTVF_OP_SPRITE_XY);
-   switch(config.bootscreen_resolution)
-   {
-   case RES_1920x1080:
-      Font=&Font20;
-      break;
-   case RES_1280x720:
-      Font=&Font12;
-      break;
-   case RES_800x600:
-   default:
-      Font=&Font12;
-      break;
-   }
-
-   Font->TextColor=0x00FFFFFF; // white
-   Font->BackColor=0x00000000; // black
-
-   NBR_ARM(0);        // bus request
-   usleep(100000);
-   CPLD_RESET_ARM(1); // CPLD RUN
-   int timeout1=0;
-   printf("READ_NBG_ARM()\n");
-   while(READ_NBG_ARM()!=0) // make sure that we have the bus control
-   {
-      usleep(1000);
-      timeout1++;
-      if(timeout1==1000)
-         break;
-   }
-
-#ifdef CPLD_PROGRAMMING
-   if(timeout1==1000
-      || XGpioPs_ReadPin(&GpioPs, n040RSTI)==0
-      || sw1_is_down)
-   {
-      if(sw1_is_down==1)
-         sprintf(message,"SW1 pressed -> CPLD programming...");
-      else if(sw1_is_down==2)
-         sprintf(message,"CPLD programming (reset pin held low)");
-      else
-         sprintf(message,"Timeout waiting NBG_ARM (CPLD erased?)");
-      print_hdmi_ln(0,message,1);
-      printf("%s\n",message);
-      sw1_is_down=0;
-      CPLD_RESET_ARM(0);
-      Xil_ExceptionDisable();
-      set_cpu_freq_for_usleep(667);
-      ps7_init_custom(FREQ_667);
-      int err=init_xc3sprog();
-      set_cpu_freq_for_usleep(cpufreq_values[config.arm_frequency]);
-      ps7_init_custom(config.arm_frequency);
-      if(err==0)
-      {
-         ps7_init_custom(FREQ_667);
-         main_xc3sprog(667);
-         set_cpu_freq_for_usleep(cpufreq_values[config.arm_frequency]);
-         ps7_init_custom(config.arm_frequency);
-      }
-      else
-      {
-         //We will not have access to the Amiga keyboard, so enable serial debug as keyboard
-         enable_amiga_keyboard_read=false;
-         printf("We will not have access to the Amiga keyboard, so enable serial debug as keyboard\n");
-      }
-      i2c_finish();
-      Xil_ExceptionEnable();
-      CPLD_RESET_ARM(1);
-   }
-#endif
-   usleep(1000);
-
    int failed=0;
    int ovl_failed=0;
    int timeout;
@@ -1896,6 +1827,88 @@ end_test:
       printf("%s\n",message);
    }
 }
+void mobotest(int sw1_is_down)
+{
+   for(int i=0x180;i<0x200;i++) // RTG force no cache
+      Xil_SetTlbAttributes(i*0x100000UL,NORM_NONCACHE);
+
+   vs.sprite_x_base = 3000;
+   vs.sprite_y_base = 3000;
+   do_update_hw_sprite_pos(vs.sprite_x_base, vs.sprite_y_base);
+   video_formatter_write((vs.sprite_y_adj << 16) | vs.sprite_x_adj, MNTVF_OP_SPRITE_XY);
+   switch(config.bootscreen_resolution)
+   {
+   case RES_1920x1080:
+      Font=&Font20;
+      break;
+   case RES_1280x720:
+      Font=&Font12;
+      break;
+   case RES_800x600:
+   default:
+      Font=&Font12;
+      break;
+   }
+
+   Font->TextColor=0x00FFFFFF; // white
+   Font->BackColor=0x00000000; // black
+
+   NBR_ARM(0);        // bus request
+   usleep(100000);
+   CPLD_RESET_ARM(1); // CPLD RUN
+   int timeout1=0;
+   printf("READ_NBG_ARM()\n");
+   while(READ_NBG_ARM()!=0) // make sure that we have the bus control
+   {
+      usleep(1000);
+      timeout1++;
+      if(timeout1==1000)
+         break;
+   }
+
+#ifdef CPLD_PROGRAMMING
+   if(timeout1==1000
+      || XGpioPs_ReadPin(&GpioPs, n040RSTI)==0
+      || sw1_is_down)
+   {
+      if(sw1_is_down==1)
+         sprintf(message,"SW1 pressed -> CPLD programming...");
+      else if(sw1_is_down==2)
+         sprintf(message,"CPLD programming (reset pin held low)");
+      else
+         sprintf(message,"Timeout waiting NBG_ARM (CPLD erased?)");
+      print_hdmi_ln(0,message,1);
+      printf("%s\n",message);
+      sw1_is_down=0;
+      CPLD_RESET_ARM(0);
+      Xil_ExceptionDisable();
+      set_cpu_freq_for_usleep(667);
+      ps7_init_custom(FREQ_667);
+      int err=init_xc3sprog();
+      set_cpu_freq_for_usleep(cpufreq_values[config.arm_frequency]);
+      ps7_init_custom(config.arm_frequency);
+      if(err==0)
+      {
+         ps7_init_custom(FREQ_667);
+         main_xc3sprog(667);
+         set_cpu_freq_for_usleep(cpufreq_values[config.arm_frequency]);
+         ps7_init_custom(config.arm_frequency);
+      }
+      else
+      {
+         //We will not have access to the Amiga keyboard, so enable serial debug as keyboard
+         enable_amiga_keyboard_read=false;
+         printf("We will not have access to the Amiga keyboard, so enable serial debug as keyboard\n");
+      }
+      i2c_finish();
+      Xil_ExceptionEnable();
+      CPLD_RESET_ARM(1);
+   }
+#endif
+   usleep(1000);
+
+   amiga_memory_test();
+}
 extern const char *bootmode_names[];
 uint8_t cursor_data[32*48]={
       1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1996,6 +2009,76 @@ void look_for_ver(char *filename)
    printf("%s\n",message);
    free(DATA);
 }
+/*
+ * Length of a version string without its trailing blanks: the server writes its
+ * fields with fixed sizes (JED date is 24 chars), so a short value may be
+ * padded with spaces.
+ */
+int ver_trim_len(char *s)
+{
+   int n=strlen(s);
+   while(n>0 && (s[n-1]==' ' || s[n-1]=='\t'))
+      n--;
+   return(n);
+}
+/*
+ * Compare the version we have with the one published on the server. The local
+ * value is read from a fixed offset inside the file (SCSI ROM string and JED
+ * date), so it can carry leading blanks or the 'v' of "v1.6"; skip both before
+ * comparing, otherwise the very same version would look older.
+ */
+int ver_differs(char *local,char *remote)
+{
+   while(*local==' ' || *local=='\t')
+      local++;
+   while(*remote==' ' || *remote=='\t')
+      remote++;
+   if(*local=='v' || *local=='V')
+      local++;
+   int n_local=ver_trim_len(local);
+   int n_remote=ver_trim_len(remote);
+   if(n_remote==0) // no version on the server: nothing to compare against
+      return(0);
+   if(n_local!=n_remote)
+      return(1);
+   return(strncmp(local,remote,n_remote)!=0);
+}
+/*
+ * Print the version published on the server. When it is not the one we have,
+ * the line goes in cyan so the user sees at a glance what needs updating. The
+ * serial console gets the same colour with an ANSI escape: the firmware already
+ * uses \e[..m in main.c/config_file.c.
+ */
+void print_version_remote(char *text,int differs)
+{
+   Font->TextColor=differs?0x0000FFFF:0x00FFFFFF; // cyan / white
+   print_hdmi_ln(0,text,1);
+   Font->TextColor=0x00FFFFFF; // white
+   if(differs)
+      printf("\e[36m%s\e[0m\n",text); // cyan on the console too
+   else
+      printf("%s\n",text);
+}
+/*
+ * Print the version we have. When it is not the latest one, the key that
+ * updates it is appended at the end of the same line, in green.
+ */
+void print_version_local(char *text,int differs,char *key_hint)
+{
+   char hint[60];
+   print_hdmi_ln(0,text,0); // text, no line advance
+   if(differs)
+   {
+      sprintf(hint," -> press %s",key_hint);
+      Font->TextColor=0x0000FF00; // green
+      print_hdmi(strlen(text),hint);
+      Font->TextColor=0x00FFFFFF; // white
+      printf("%s\e[32m%s\e[0m\n",text,hint); // green hint on the console too
+   }
+   else
+      printf("%s\n",text);
+   print_hdmi_ln(0,"",1); // advance one line
+}
 int main_thread();
 void start_ztop(void);
 int sw1_is_down_mobotest=0;
@@ -2035,6 +2118,7 @@ void update_sd(void)
       line=(h/Font->Height - 1)- offset; // 43 @ 1080p
    }
    screen_width=w;
+boot_screen:
    if(beta==0)
       sprintf(message,"Z3660 Firmware %d.%02d (%s)",v_major,v_minor,__DATE__);
    else
@@ -2045,6 +2129,9 @@ void update_sd(void)
          sprintf(message,"Z3660 Firmware %d.%02d BETA %d ALFA %d (%s)",v_major,v_minor,beta,alfa,__DATE__);
    }
    snprintf(firmware,300,"%s",message);
+   // Console only: __DATE__ alone cannot tell two builds of the same day apart, and a stale
+   // Z3660.bin on the SD is otherwise indistinguishable from a change that does not work.
+   printf("%s build %s\n",firmware,__TIME__);
 
 //   Font=&Font20;
    int x=(w/Font->Width-strlen(message))/2;
@@ -2053,7 +2140,7 @@ void update_sd(void)
    print_hdmi_ln(x,message,2);
 //   Font=&Font12;
    Font->BackColor=0x00404040;
-   sprintf(message,"After Power ON, 'C' opens the SD update tool, 'Z' opens ZTop ...");
+   sprintf(message,"After Power ON, 'C' opens the SD update tool, 'Z' opens ZTop, 'T' runs the memory test ...");
 //   if(config.enable_test==_YES)
 //      x=0;
 //   else
@@ -2095,6 +2182,25 @@ void update_sd(void)
             printf("Starting ZTop... Use the Amiga keyboard and mouse\n");
             print_hdmi_ln(0,message,1);
             start_ztop();
+         }
+         else if(keybd_data=='t' || keybd_data=='T')
+         {
+            // 'T' forces the memory test for this boot, even when enable_test
+            // is not set in z3660cfg.txt nor in the selected preset.
+            config.enable_test=_YES;
+            Font->TextColor=0x00FFFFFF; // white
+            Font->BackColor=0x00000000;
+            memset(vs.framebuffer,0,w*h*4);
+            line=0;
+            sprintf(message,"'T' pressed -> memory test forced          ");
+            print_hdmi_ln(0,message,1);
+            printf("'T' pressed -> memory test forced\n");
+            amiga_memory_test();
+            // The test draws all over the screen, so repaint the boot screen
+            // and start the countdown again.
+            memset(vs.framebuffer,0,w*h*4);
+            line=0;
+            goto boot_screen;
          }
       }
       if((i%1000)==0)
@@ -2164,24 +2270,17 @@ void update_sd(void)
    return;
 
 start_console:
-#ifndef USE_RTOS
+   {
+      /* Console: fixed 120 MHz timing; emu=1 halves it for the 060 (60 MHz).
+       * timing_selected is restored so the configured timing is kept. */
+      int con_timing = timing_selected;
+      configure_clk(120, 0, 1);
+      timing_selected = con_timing;
+   }
    main_thread();
-#else
-#define DEFAULT_THREAD_PRIO 2
-#define THREAD_STACKSIZE 1024*4
-
-   sys_thread_new("main_thrd", (void(*)(void*))main_thread, 0,
-                THREAD_STACKSIZE,
-                DEFAULT_THREAD_PRIO);
-   vTaskStartScheduler();
-   while(1);
-#endif
 }
 int main_thread()
 {
-#ifdef USE_RTOS
-   printf("FreeRTOS main_thread\n");
-#endif
    char commands[20]="";
    hw_sprite_show(0);
    vs.sprite_showing=0;
@@ -2284,35 +2383,33 @@ int main_thread()
                sprintf(message,"Getting version info");
                print_hdmi_ln(0,message,1);
                printf("%s\n",message);
-               int ok=lwip_get_update_version("version.txt",0); // 0 = no alfa
+               int ok=lwip_get_update_version("version.txt",0); // 0 = not alpha
                if(ok)
                {
-                  sprintf(message,"Latest BOOT.bin version is     %s",version_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   int data=read_rtg_register(REG_ZZ_FW_VERSION);
                   int v_major=(data>>8)&0xFF;
                   int v_minor=(data)&0xFF;
                   int beta=read_rtg_register(REG_ZZ_FW_BETA);
                   int alfa=read_rtg_register(REG_ZZ_FW_ALFA);
+                  char local_ver[60];
                   if(beta==0)
-                     sprintf(message,"The loaded BOOT.bin version is %d.%02d",v_major,v_minor);
+                     sprintf(local_ver,"%d.%02d",v_major,v_minor);
                   else
                   {
                      if(alfa==0)
-                        sprintf(message,"The loaded BOOT.bin version is %d.%02d BETA %d",v_major,v_minor,beta);
+                        sprintf(local_ver,"%d.%02d BETA %d",v_major,v_minor,beta);
                      else
-                        sprintf(message,"The loaded BOOT.bin version is %d.%02d BETA %d ALFA %d",v_major,v_minor,beta,alfa);
+                        sprintf(local_ver,"%d.%02d BETA %d ALFA %d",v_major,v_minor,beta,alfa);
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  int differs=ver_differs(local_ver,version_string_export);
+                  sprintf(message,"Latest BOOT.bin version is     %s",version_string_export);
+                  print_version_remote(message,differs);
+                  sprintf(message,"The loaded BOOT.bin version is %s",local_ver);
+                  print_version_local(message,differs,"'U' to update Z3660.bin");
                }
-               ok=lwip_get_update_version_scsirom("scsirom_version.txt",0); // 0 = no alfa
+               ok=lwip_get_update_version_scsirom("scsirom_version.txt",0); // 0 = not alpha
                if(ok)
                {
-                  sprintf(message,"Latest z3660_scsi.rom version is v%s",version_scsirom_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   FIL fil;
                   FATFS fatfs;
                   TCHAR *Path = "1:/";
@@ -2331,6 +2428,8 @@ int main_thread()
                      if(pos>=filesize)
                         break;
                   }
+                  char local_ver[60];
+                  int differs=0;
                   if(pos>=filesize)
                      sprintf(message,"Can't read the z3660_scsi.rom file on exFAT partition");
                   else
@@ -2338,23 +2437,25 @@ int main_thread()
                      pos++;
                      if(DATA[pos]=='V' && DATA[pos+31]=='I')
                      {
-//                        DATA[pos+37]=0;
-                        sprintf(message,"You have z3660_scsi.rom version  v%s",&DATA[pos+34]);
+                        // Same field the server publishes: 3 chars after the $VER name
+                        // (pos already points at 'V', so pos+34 == '$VER'+35)
+                        sprintf(local_ver,"v%.3s",&DATA[pos+34]);
+                        differs=ver_differs(local_ver,version_scsirom_string_export);
+                        sprintf(message,"You have z3660_scsi.rom version  %s",local_ver);
                      }
                      else
                         sprintf(message,"Can't read the version number of the z3660_scsi.rom file");
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  char latest[60];
+                  sprintf(latest,"Latest z3660_scsi.rom version is v%s",version_scsirom_string_export);
+                  print_version_remote(latest,differs);
+                  print_version_local(message,differs,"'O' to update z3660_scsi.rom");
                   free(DATA);
                }
 #ifdef CPLD_PROGRAMMING
-               ok=lwip_get_update_version_jed("jed_version.txt",0); // 0 = no alfa
+               ok=lwip_get_update_version_jed("jed_version.txt",0); // 0 = not alpha
                if(ok)
                {
-                  sprintf(message,"Latest z3660.jed date is %s",version_jed_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   FIL fil;
                   FATFS fatfs;
                   TCHAR *Path = "1:/";
@@ -2373,6 +2474,7 @@ int main_thread()
                      if(pos>=filesize)
                         break;
                   }
+                  int differs=0;
                   if(pos>=filesize)
                      sprintf(message,"Can't read the z3660.jed file on exFAT partition");
                   else
@@ -2380,14 +2482,17 @@ int main_thread()
                      pos++;
                      if(DATA[pos]=='a' && DATA[pos+14]==' ')
                      {
-                        DATA[pos+39]=0;
+                        DATA[pos+39]=0; // keep the whole 24 char date the server publishes (pos is at 'a')
+                        differs=ver_differs((char *)&DATA[pos+15],version_jed_string_export);
                         sprintf(message,"You have z3660.jed date  %s",&DATA[pos+15]);
                      }
                      else
                         sprintf(message,"Can't read the date of the z3660.jed file");
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  char latest[60];
+                  sprintf(latest,"Latest z3660.jed date is %s",version_jed_string_export);
+                  print_version_remote(latest,differs);
+                  print_version_local(message,differs,"'D' to update and flash z3660.jed");
                   free(DATA);
                }
 #endif
@@ -2431,9 +2536,7 @@ tftp_restart:
                createIndexFileTree(path);
                while(1)
                {
-#ifndef USE_RTOS
                   lwip_run();
-#endif
                   if(read_keyboard(&keybd_data,0))
                   {
                      if(keybd_data==' ')
@@ -2507,35 +2610,33 @@ tftp_restart:
                sprintf(message,"Getting version info");
                print_hdmi_ln(0,message,1);
                printf("%s\n",message);
-               int ok=lwip_get_update_version("version.txt",1); // 1 = alfa
+               int ok=lwip_get_update_version("version.txt",1); // 1 = alpha
                if(ok)
                {
-                  sprintf(message,"Latest BOOT.bin version is     %s",version_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   int data=read_rtg_register(REG_ZZ_FW_VERSION);
                   int v_major=(data>>8)&0xFF;
                   int v_minor=(data)&0xFF;
                   int beta=read_rtg_register(REG_ZZ_FW_BETA);
                   int alfa=read_rtg_register(REG_ZZ_FW_ALFA);
+                  char local_ver[60];
                   if(beta==0)
-                     sprintf(message,"The loaded BOOT.bin version is %d.%02d",v_major,v_minor);
+                     sprintf(local_ver,"%d.%02d",v_major,v_minor);
                   else
                   {
                      if(alfa==0)
-                        sprintf(message,"The loaded BOOT.bin version is %d.%02d BETA %d",v_major,v_minor,beta);
+                        sprintf(local_ver,"%d.%02d BETA %d",v_major,v_minor,beta);
                      else
-                        sprintf(message,"The loaded BOOT.bin version is %d.%02d BETA %d ALFA %d",v_major,v_minor,beta,alfa);
+                        sprintf(local_ver,"%d.%02d BETA %d ALFA %d",v_major,v_minor,beta,alfa);
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  int differs=ver_differs(local_ver,version_string_export);
+                  sprintf(message,"Latest BOOT.bin version is     %s",version_string_export);
+                  print_version_remote(message,differs);
+                  sprintf(message,"The loaded BOOT.bin version is %s",local_ver);
+                  print_version_local(message,differs,"'U' to update Z3660.bin");
                }
-               ok=lwip_get_update_version_scsirom("scsirom_version.txt",1); // 1 = no alfa
+               ok=lwip_get_update_version_scsirom("scsirom_version.txt",1); // 1 = not alpha
                if(ok)
                {
-                  sprintf(message,"Latest z3660_scsi.rom version is v%s",version_scsirom_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   FIL fil;
                   FATFS fatfs;
                   TCHAR *Path = "1:/";
@@ -2554,6 +2655,8 @@ tftp_restart:
                      if(pos>=filesize)
                         break;
                   }
+                  char local_ver[60];
+                  int differs=0;
                   if(pos>=filesize)
                      sprintf(message,"Can't read the z3660_scsi.rom file on exFAT partition");
                   else
@@ -2561,23 +2664,25 @@ tftp_restart:
                      pos++;
                      if(DATA[pos]=='V' && DATA[pos+31]=='I')
                      {
-//                        DATA[pos+37]=0;
-                        sprintf(message,"You have z3660_scsi.rom version  v%s",&DATA[pos+34]);
+                        // Same field the server publishes: 3 chars after the $VER name
+                        // (pos already points at 'V', so pos+34 == '$VER'+35)
+                        sprintf(local_ver,"v%.3s",&DATA[pos+34]);
+                        differs=ver_differs(local_ver,version_scsirom_string_export);
+                        sprintf(message,"You have z3660_scsi.rom version  %s",local_ver);
                      }
                      else
                         sprintf(message,"Can't read the version number of the z3660_scsi.rom file");
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  char latest[60];
+                  sprintf(latest,"Latest z3660_scsi.rom version is v%s",version_scsirom_string_export);
+                  print_version_remote(latest,differs);
+                  print_version_local(message,differs,"'O' to update z3660_scsi.rom");
                   free(DATA);
                }
 #ifdef CPLD_PROGRAMMING
-               ok=lwip_get_update_version_jed("jed_version.txt",1); // 0 = no alfa
+               ok=lwip_get_update_version_jed("jed_version.txt",1); // 0 = not alpha
                if(ok)
                {
-                  sprintf(message,"Latest z3660.jed date is %s",version_jed_string_export);
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
                   FIL fil;
                   FATFS fatfs;
                   TCHAR *Path = "1:/";
@@ -2596,6 +2701,7 @@ tftp_restart:
                      if(pos>=filesize)
                         break;
                   }
+                  int differs=0;
                   if(pos>=filesize)
                      sprintf(message,"Can't read the z3660.jed file on exFAT partition");
                   else
@@ -2603,14 +2709,17 @@ tftp_restart:
                      pos++;
                      if(DATA[pos]=='a' && DATA[pos+14]==' ')
                      {
-                        DATA[pos+39]=0;
+                        DATA[pos+39]=0; // keep the whole 24 char date the server publishes (pos is at 'a')
+                        differs=ver_differs((char *)&DATA[pos+15],version_jed_string_export);
                         sprintf(message,"You have z3660.jed date  %s",&DATA[pos+15]);
                      }
                      else
                         sprintf(message,"Can't read the date of the z3660.jed file");
                   }
-                  print_hdmi_ln(0,message,1);
-                  printf("%s\n",message);
+                  char latest[60];
+                  sprintf(latest,"Latest z3660.jed date is %s",version_jed_string_export);
+                  print_version_remote(latest,differs);
+                  print_version_local(message,differs,"'D' to update and flash z3660.jed");
                   free(DATA);
                }
 #endif
@@ -2730,10 +2839,12 @@ tftp_restart:
             set_cpu_freq_for_usleep(cpufreq_values[config.arm_frequency]);
             ps7_init_custom(config.arm_frequency);
 
-            //Restore pins
-#ifdef DIRECT_CPLD_PROGRAMMING
-            configure_clk(config.cpufreq,0,1);
-#endif
+            //Restore pins (the console always runs the 120 MHz timing)
+            {
+               int cpld_timing = timing_selected;
+               configure_clk(120,0,1);
+               timing_selected = cpld_timing;
+            }
             CPLD_RESET_ARM(1);
 
          }
@@ -3018,14 +3129,18 @@ tftp_restart:
             reboot();
          }
       }
-#ifndef USE_RTOS
       if(connected)
          lwip_run();
-#endif
    }
 }
 void start_ztop(void)
 {
+   /* ZTop ARM: fixed 120 MHz timing; emu=1 halves it for the 060 (60 MHz).
+    * timing_selected is restored so the Timings tab keeps showing the
+    * configured timing, not the forced 120 MHz entry. */
+   int ztop_timing = timing_selected;
+   configure_clk(120, 0, 1);
+   timing_selected = ztop_timing;
 
    init_win();
 

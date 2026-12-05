@@ -8,6 +8,56 @@
 #ifndef SRC_CONFIG_FILE_H_
 #define SRC_CONFIG_FILE_H_
 
+/* Max length of the *_SEL_TXT item strings (kickstart/hdf/adf/preset names).
+ * The SEL_*_TXT RTG zones are 64 bytes wide; keep the copy bounded to
+ * SEL_TXT_MAX-1 so a non-null-terminated source can never overflow. */
+#define SEL_TXT_MAX 50
+
+/* Kickstarts: how many declarable slots, and the capacity of each stored path.
+ *
+ * KICK_MAX is the number of slots in kickstart_file[][] / ext_kickstart_file[][]:
+ * slots 1..KICK_MAX-1 are the user's files and slot 0 is RESERVED (0 = "use the
+ * motherboard kickstart", it has no path). A wildcard listing therefore only ever
+ * fills 1..KICK_MAX-1.
+ * KICK_PATH_MAX mirrors the 150-byte fields, which predate the 128 used by the ADF
+ * and HDF pools -- the fields are not resized here to keep the change small. */
+#define KICK_MAX 32
+#define KICK_PATH_MAX 150
+
+/* ------------------------------------------------------------------------
+ * How many ADFs fit in the list, and how long a stored path may be.
+ *
+ * ADF_MAX: entries the list accepts (was 20, implicit in the array size).
+ * ADF_PATH_MAX: bytes of ONE stored path, including the "1:/" prefix.
+ *
+ * 128 comes from measuring real TOSEC-style names, which is what actually
+ * shows up on an Amiga SD card: the longest in the sample was 82 characters,
+ * so 128 leaves room. It also matches CATALOG_LEN, which the Amiga ZTop
+ * already uses, to avoid having two numbers where one will do.
+ *
+ * The value is NOT free: the RTG register window that carries the name to the
+ * Amiga ZTop is 40 registers x 4 bytes = 160 bytes, so the _Static_assert
+ * below prevents raising it past that. If a longer name is ever needed, the
+ * window must be widened in the register map, and the assert forces that to be
+ * a conscious change instead of silent truncation. */
+#define ADF_MAX       32
+#define ADF_PATH_MAX  128
+
+/* HDF and CD images share ONE pool (config.hdf[]): an isoN entry is stored there too,
+ * and cd_target[] decides whether a slot is a hard disk or a CD-ROM.   follows
+ * ADF_MAX on purpose -- only 7 SCSI targets can be used at once, the list is just the
+ * pool to choose from. */
+#define HDF_MAX       32
+#define HDF_PATH_MAX  128
+
+_Static_assert(HDF_PATH_MAX <= ADF_PATH_MAX,
+               "HDF_PATH_MAX must not exceed ADF_PATH_MAX (img_expand_dir locals are sized with it)");
+_Static_assert(ADF_PATH_MAX + 1 <= 160,
+               "ADF_PATH_MAX does not fit in the REG_ZZ_SEL_ADF_TXT window (160 B)");
+/* Max length of the adf_menu_key string ("AMIGA+F10", "CTRL+AMIGA+M", ...).
+ * Parsed from z3660cfg.txt; empty or "NONE" disables the disk-change menu. */
+#define ADF_MENU_KEY_MAX 24
+
 enum BOOTMODE{
    MOBOCPU,
    CPU,
@@ -16,8 +66,19 @@ enum BOOTMODE{
    UAEJIT_030,
    UAE_040,
    UAEJIT_040,
+   EMU68,          /* Emu68-A964: the ARMv7/BE8 68k JIT, with its own Core 1 firmware */
    BOOTMODE_NUM
 };
+
+/* Is this boot mode an emulator (i.e. no real 68k is driving the Amiga bus)? It decides the FPGA
+   bits, the PLL and the console's behaviour, and it used to be spelled out as the same five-way
+   if-chain in eight different places (main.c, debug_console.c, rtg_services_fw.c). One place now,
+   so adding a mode is adding it here. */
+static inline int bootmode_is_emulator(int bm)
+{
+   return bm == MUSASHI || bm == UAE_030 || bm == UAEJIT_030
+       || bm == UAE_040 || bm == UAEJIT_040 || bm == EMU68;
+}
 
 enum YESNO{
    NO,
@@ -68,11 +129,11 @@ typedef struct {
    int kickstart;
    int ext_kickstart;
    int scsi_num[7];
-   int is_iso[20];     // per IMAGE SLOT, parallel to hdf[]: is_iso[n]!=0 => slot n was set by "isoN" and is
+   int is_iso[HDF_MAX];     // per IMAGE SLOT, parallel to hdf[]: is_iso[n]!=0 => slot n was set by "isoN" and is
                        // presented as a read-only 2048-byte CD-ROM (pdt 0x05) on whichever target "scsiM n" assigns it to.
    int adf_num[8];
-   char hdf[20][150];
-   char adf[20][150];
+   char hdf[HDF_MAX][HDF_PATH_MAX];   /* shared pool: HDD images and CD (.iso) images */
+   char adf[ADF_MAX][ADF_PATH_MAX];
    int autoconfig_ram;
    int autoconfig_rtg;
    int cpu_ram;
@@ -81,26 +142,11 @@ typedef struct {
    float resistor;
    float temperature;
    int cpufreq;
-   char kickstart0[150];
-   char kickstart1[150];
-   char kickstart2[150];
-   char kickstart3[150];
-   char kickstart4[150];
-   char kickstart5[150];
-   char kickstart6[150];
-   char kickstart7[150];
-   char kickstart8[150];
-   char kickstart9[150];
-   char ext_kickstart0[150];
-   char ext_kickstart1[150];
-   char ext_kickstart2[150];
-   char ext_kickstart3[150];
-   char ext_kickstart4[150];
-   char ext_kickstart5[150];
-   char ext_kickstart6[150];
-   char ext_kickstart7[150];
-   char ext_kickstart8[150];
-   char ext_kickstart9[150];
+   /* Kickstart paths: one pool per list, indexed by SLOT. Slot 0 is reserved for
+    * the motherboard kickstart, which has no path, so only 1..KICK_MAX-1 are ever
+    * filled. Named *_file to keep it apart from the int `kickstart` selection. */
+   char kickstart_file[KICK_MAX][KICK_PATH_MAX];
+   char ext_kickstart_file[KICK_MAX][KICK_PATH_MAX];
    char sound_language[150];
    int enable_test;
    int bootscreen_resolution;
@@ -112,6 +158,7 @@ typedef struct {
    int boot_delay;
    int sd_clock;
    int monitor_switch;
+   char adf_menu_key[ADF_MENU_KEY_MAX]; // Magic key that opens the ADF disk-change menu ("AMIGA+F10", "NONE" = disabled)
    range test_range[8];
    int arm_frequency;
 } CONFIG;
@@ -240,6 +287,28 @@ enum CONFITEM {
    CONFITEM_KICKSTART7,
    CONFITEM_KICKSTART8,
    CONFITEM_KICKSTART9,
+   CONFITEM_KICKSTART10,
+   CONFITEM_KICKSTART11,
+   CONFITEM_KICKSTART12,
+   CONFITEM_KICKSTART13,
+   CONFITEM_KICKSTART14,
+   CONFITEM_KICKSTART15,
+   CONFITEM_KICKSTART16,
+   CONFITEM_KICKSTART17,
+   CONFITEM_KICKSTART18,
+   CONFITEM_KICKSTART19,
+   CONFITEM_KICKSTART20,
+   CONFITEM_KICKSTART21,
+   CONFITEM_KICKSTART22,
+   CONFITEM_KICKSTART23,
+   CONFITEM_KICKSTART24,
+   CONFITEM_KICKSTART25,
+   CONFITEM_KICKSTART26,
+   CONFITEM_KICKSTART27,
+   CONFITEM_KICKSTART28,
+   CONFITEM_KICKSTART29,
+   CONFITEM_KICKSTART30,
+   CONFITEM_KICKSTART31,
    CONFITEM_EXT_KICKSTART0,
    CONFITEM_EXT_KICKSTART1,
    CONFITEM_EXT_KICKSTART2,
@@ -250,6 +319,28 @@ enum CONFITEM {
    CONFITEM_EXT_KICKSTART7,
    CONFITEM_EXT_KICKSTART8,
    CONFITEM_EXT_KICKSTART9,
+   CONFITEM_EXT_KICKSTART10,
+   CONFITEM_EXT_KICKSTART11,
+   CONFITEM_EXT_KICKSTART12,
+   CONFITEM_EXT_KICKSTART13,
+   CONFITEM_EXT_KICKSTART14,
+   CONFITEM_EXT_KICKSTART15,
+   CONFITEM_EXT_KICKSTART16,
+   CONFITEM_EXT_KICKSTART17,
+   CONFITEM_EXT_KICKSTART18,
+   CONFITEM_EXT_KICKSTART19,
+   CONFITEM_EXT_KICKSTART20,
+   CONFITEM_EXT_KICKSTART21,
+   CONFITEM_EXT_KICKSTART22,
+   CONFITEM_EXT_KICKSTART23,
+   CONFITEM_EXT_KICKSTART24,
+   CONFITEM_EXT_KICKSTART25,
+   CONFITEM_EXT_KICKSTART26,
+   CONFITEM_EXT_KICKSTART27,
+   CONFITEM_EXT_KICKSTART28,
+   CONFITEM_EXT_KICKSTART29,
+   CONFITEM_EXT_KICKSTART30,
+   CONFITEM_EXT_KICKSTART31,
    CONFITEM_SOUND_LANGUAGE,
    CONFITEM_ENABLE_TEST,
    CONFITEM_BOOTSCREEN_RESOLUTION,
@@ -260,6 +351,7 @@ enum CONFITEM {
    CONFITEM_BOOT_DELAY,
    CONFITEM_SD_CLOCK,
    CONFITEM_MONITOR_SWITCH,
+   CONFITEM_ADF_MENU_KEY,
    CONFITEM_TEST_RANGE0,
    CONFITEM_TEST_RANGE1,
    CONFITEM_TEST_RANGE2,
@@ -269,6 +361,11 @@ enum CONFITEM {
    CONFITEM_TEST_RANGE6,
    CONFITEM_TEST_RANGE7,
    CONFITEM_ARM_FREQUENCY,
+   CONFITEM_ADF_FILE_DIR,  /* "adf_file <spec>": wildcard; expands to the whole list */
+   CONFITEM_HDF_FILE_DIR,  /* "hdf_file <spec>": wildcard; same, into the HDD/CD pool */
+   CONFITEM_ISO_FILE_DIR,  /* "iso_file <spec>": wildcard for *.iso into that same pool */
+   CONFITEM_KICKSTART_FILE_DIR,      /* "kickstart_file <spec>": wildcard into kickstart1..31 */
+   CONFITEM_EXT_KICKSTART_FILE_DIR,  /* "ext_kickstart_file <spec>": same, for ext_kickstart1..31 */
    CONFITEM_NUM
 };
 #define CPUFREQ_MIN 50
@@ -277,6 +374,7 @@ enum CONFITEM {
 void read_config_file(int verbose);
 void read_env_files(int verbose);
 extern const char *bootmode_names[];
+int img_cd_target_from_ext(const char *path);   /* 1 if the path ends in .iso */
 int write_env_files(ENV_FILE_VARS *env_file);
 int write_env_files_boot(ENV_FILE_VARS *env_file);
 int write_env_files_scsi(ENV_FILE_VARS *env_file);

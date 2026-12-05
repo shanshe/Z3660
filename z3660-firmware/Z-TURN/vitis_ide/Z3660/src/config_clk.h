@@ -3,25 +3,13 @@
 
 #include "xclk_wiz.h"
 
-typedef struct {
-   int divider;
-   int phase;
-   int dutycycle;
-} clock_st;
-typedef struct {
-   int clk;
-   int M;
-   int D;
-   clock_st axi;
-   clock_st pclk;
-   clock_st clken;
-   clock_st bclk;
-   clock_st cpuclk;
-   clock_st clk90;
-   int emu_extra_phase;
-} clock_data;
+/* cd[], clock_data/clock_st and the 3 register seeds now live in
+ * seed_regs.{c,h} (PORTABLE: they do not depend on the PLL and fs-uae/host
+ * compile them too). Included here to not break anyone who included it. */
+#include "seed_regs.h"
 
 void configure_clk(int clk, int verbose, int nbr);
 unsigned int get_clock_index(int clk);
+extern int write_timings(void);
 
 #endif // CONFIG_CLK_H

@@ -1306,7 +1306,7 @@ static int _ehci_submit_control_msg(struct usb_device *dev, unsigned long pipe,
    if((int)usb_pipedevice(pipe) == ctrl->rootdev) {
       if (!ctrl->rootdev) {
           dev->speed = USB_SPEED_HIGH;
-          /* Mantener la velocidad detectada por el hardware */
+          /* Keep the speed detected by the hardware */
           printf("[ehci] Root device enumeration, speed=%d\n", dev->speed);
       }
       return ehci_submit_root(dev, pipe, buffer, length, setup);

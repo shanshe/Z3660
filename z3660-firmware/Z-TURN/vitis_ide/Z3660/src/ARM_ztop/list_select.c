@@ -1,7 +1,14 @@
 #include "list_select.h"
 #include "tabs.h"
+#include "layout.h"
 #include <stdlib.h>
+#include <string.h>
 #include "../config_file.h"
+
+/* The selector reuses the ListSelect text[] array, which is sized by ADF_MAX, for the
+ * kickstart lists too. A longer kickstart list would run off the end of every
+ * ListSelect, so catch it at compile time instead. */
+_Static_assert(KICK_MAX <= ADF_MAX, "kickstart list must fit the ListSelect text array");
 
 extern int selected_tab;
 extern int16_t mousex,mousey;
@@ -132,20 +139,16 @@ void init_listselects(void)
    ls_kickstart->b_was_at_cursor=0;
    ls_kickstart->action=listselect_action;
    ls_kickstart->tab=TAB_BOOT;
-   for(int i=0;i<21;i++)
+   for(int i=0;i<KICK_MAX+1;i++)
       strcpy(ls_kickstart->text[i],"");
    strcpy(ls_kickstart->text[0],"Amiga mother board kickstart");
-   if(config.kickstart1[0]!=0) strcpy(ls_kickstart->text[1],config.kickstart1+3); // +3 skips "1:/"
-   if(config.kickstart2[0]!=0) strcpy(ls_kickstart->text[2],config.kickstart2+3);
-   if(config.kickstart3[0]!=0) strcpy(ls_kickstart->text[3],config.kickstart3+3);
-   if(config.kickstart4[0]!=0) strcpy(ls_kickstart->text[4],config.kickstart4+3);
-   if(config.kickstart5[0]!=0) strcpy(ls_kickstart->text[5],config.kickstart5+3);
-   if(config.kickstart6[0]!=0) strcpy(ls_kickstart->text[6],config.kickstart6+3);
-   if(config.kickstart7[0]!=0) strcpy(ls_kickstart->text[7],config.kickstart7+3);
-   if(config.kickstart8[0]!=0) strcpy(ls_kickstart->text[8],config.kickstart8+3);
-   if(config.kickstart9[0]!=0) strcpy(ls_kickstart->text[9],config.kickstart9+3);
+   for(int i=1;i<KICK_MAX+1;i++)
+      /* Same guard as the image lists: the +3 skips the "1:/" root, but only when
+       * there is something to skip. Slot 0 has no path (motherboard kickstart). */
+      if(strlen(config.kickstart_file[i])>3) strcpy(ls_kickstart->text[i],config.kickstart_file[i]+3);
+      else ls_kickstart->text[i][0]=0;
    // cut the text to 43 chars, because the listselect is not wide enough to display more than 43 chars
-   for(int i=0;i<21;i++)
+   for(int i=0;i<KICK_MAX+1;i++)
       ls_kickstart->text[i][43]=0;
    ls_kickstart->num_items=0;
    while((ls_kickstart->text[ls_kickstart->num_items])[0]!=0)
@@ -159,20 +162,14 @@ void init_listselects(void)
    ls_kickstart_ext->b_was_at_cursor=0;
    ls_kickstart_ext->action=listselect_action;
    ls_kickstart_ext->tab=TAB_BOOT;
-   for(int i=0;i<21;i++)
+   for(int i=0;i<KICK_MAX+1;i++)
       strcpy(ls_kickstart_ext->text[i],"");
    strcpy(ls_kickstart_ext->text[0],"Amiga mother board ext kickstart");
-   if(config.ext_kickstart1[0]!=0) strcpy(ls_kickstart_ext->text[1],config.ext_kickstart1+3); // +3 skips "1:/"
-   if(config.ext_kickstart2[0]!=0) strcpy(ls_kickstart_ext->text[2],config.ext_kickstart2+3);
-   if(config.ext_kickstart3[0]!=0) strcpy(ls_kickstart_ext->text[3],config.ext_kickstart3+3);
-   if(config.ext_kickstart4[0]!=0) strcpy(ls_kickstart_ext->text[4],config.ext_kickstart4+3);
-   if(config.ext_kickstart5[0]!=0) strcpy(ls_kickstart_ext->text[5],config.ext_kickstart5+3);
-   if(config.ext_kickstart6[0]!=0) strcpy(ls_kickstart_ext->text[6],config.ext_kickstart6+3);
-   if(config.ext_kickstart7[0]!=0) strcpy(ls_kickstart_ext->text[7],config.ext_kickstart7+3);
-   if(config.ext_kickstart8[0]!=0) strcpy(ls_kickstart_ext->text[8],config.ext_kickstart8+3);
-   if(config.ext_kickstart9[0]!=0) strcpy(ls_kickstart_ext->text[9],config.ext_kickstart9+3);
+   for(int i=1;i<KICK_MAX+1;i++)
+      if(strlen(config.ext_kickstart_file[i])>3) strcpy(ls_kickstart_ext->text[i],config.ext_kickstart_file[i]+3);
+      else ls_kickstart_ext->text[i][0]=0;
    // cut the text to 43 chars, because the listselect is not wide enough to display more than 43 chars
-   for(int i=0;i<21;i++)
+   for(int i=0;i<KICK_MAX+1;i++)
       ls_kickstart_ext->text[i][43]=0; // limit to 43 chars
    ls_kickstart_ext->num_items=0;
    while(ls_kickstart_ext->text[ls_kickstart_ext->num_items][0]!=0)
@@ -190,9 +187,15 @@ void init_listselects(void)
       ls_scsi[i]->action=listselect_action;
       ls_scsi[i]->tab=TAB_SCSI;
       strcpy(ls_scsi[i]->text[0],"Disabled");
-      for(int j=1;j<21;j++)
-         strcpy(ls_scsi[i]->text[j],config.hdf[j-1]+3); // +3 skips "1:/"
-      for(int j=0;j<21;j++)
+      for(int j=1;j<HDF_MAX+1;j++)
+      {
+         /* +3 skips the "1:/" root, but only when there is something to skip:
+          * an empty entry is a bare "\0" and reading 3 bytes into it walks off
+          * the end of the pool -- harmless mid-array, past it on the last entry. */
+         if(strlen(config.hdf[j-1])>3) strcpy(ls_scsi[i]->text[j],config.hdf[j-1]+3);
+         else ls_scsi[i]->text[j][0]=0;
+      }
+      for(int j=0;j<HDF_MAX+1;j++)
          ls_scsi[i]->text[j][48]=0;
       ls_scsi[i]->num_items=0;
       while((ls_scsi[i]->text[ls_scsi[i]->num_items])[0]!=0)
@@ -211,9 +214,12 @@ void init_listselects(void)
       ls_adf[i]->action=listselect_action;
       ls_adf[i]->tab=TAB_ADF;
       strcpy(ls_adf[i]->text[0],"Disabled");
-      for(int j=1;j<21;j++)
-         strcpy(ls_adf[i]->text[j],config.adf[j-1]+3); // +3 skips "1:/"
-      for(int j=0;j<21;j++)
+      for(int j=1;j<ADF_MAX+1;j++)
+         /* Same guard as the HDF list below: skip the "1:/" root only when there
+          * is something in the entry. */
+         if(strlen(config.adf[j-1])>3) strcpy(ls_adf[i]->text[j],config.adf[j-1]+3);
+         else ls_adf[i]->text[j][0]=0;
+      for(int j=0;j<ADF_MAX+1;j++)
          ls_adf[i]->text[j][48]=0;
       ls_adf[i]->num_items=0;
       while((ls_adf[i]->text[ls_adf[i]->num_items])[0]!=0)
@@ -264,7 +270,7 @@ void paint_ls_scsi(void)
    for(int i=0;i<7;i++)
    {
       temp[4]=i+'0';
-      displayStringAt(Font,win.x+12,win.y+win.t+11+TAB_HEIGHT+25+17*i,(uint8_t*)temp,LEFT_MODE);
+      displayStringAt(Font,win.x+12,ls_scsi[i]->y+3,(uint8_t*)temp,LEFT_MODE);
       LISTSEL(ls_scsi[i]->x,ls_scsi[i]->y,ls_scsi[i]->w,ls_scsi[i]->h);
       displayStringAt(Font,ls_scsi[i]->x+18,ls_scsi[i]->y+2,(uint8_t *)ls_scsi[i]->text[ls_scsi[i]->selected_item],LEFT_MODE);
    }
@@ -277,7 +283,7 @@ void paint_ls_adf(void)
    for(int i=0;i<8;i++)
    {
       temp[3]=i+'0';
-      displayStringAt(Font,win.x+12,win.y+win.t+11+TAB_HEIGHT+25+17*i,(uint8_t*)temp,LEFT_MODE);
+      displayStringAt(Font,win.x+12,ls_adf[i]->y+3,(uint8_t*)temp,LEFT_MODE);
       LISTSEL(ls_adf[i]->x,ls_adf[i]->y,ls_adf[i]->w,ls_adf[i]->h);
       displayStringAt(Font,ls_adf[i]->x+18,ls_adf[i]->y+2,(uint8_t *)ls_adf[i]->text[ls_adf[i]->selected_item],LEFT_MODE);
    }
@@ -285,14 +291,14 @@ void paint_ls_adf(void)
 }
 void recalculate_coords_list_select(void)
 {
-   ls_screen_res->x=win.x+124;
-   ls_screen_res->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+10;
+   ls_screen_res->x=win.x+124                                                     +lay_dx(TAB_INFO);
+   ls_screen_res->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+10                      +lay_dy(TAB_INFO);
 
    ls_kickstart->x=win.x+84;
-   ls_kickstart->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+16+16+16+16;
+   ls_kickstart->y=lay_content_top()+lay_boot_kickstart_y();
 
    ls_kickstart_ext->x=win.x+84;
-   ls_kickstart_ext->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+17+16+16+16+16;
+   ls_kickstart_ext->y=lay_content_top()+lay_boot_kickstart_ext_y();
 
    for(int i=0;i<7;i++)
    {
@@ -309,24 +315,25 @@ void recalculate_coords_list_select(void)
    ls_timings->x=win.x+128;
    ls_timings->y=win.y+win.t+TAB_HEIGHT+10;
 
-   ls_arm_frequency->x=win.x+124+224-8;
-   ls_arm_frequency->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+10;
+   ls_arm_frequency->x=win.x+100+224-8                                          +lay_dx(TAB_INFO);
+   ls_arm_frequency->y=win.y+win.t+TAB_HEIGHT+10+12+5+20+50+10                  +lay_dy(TAB_INFO);
 }
 void paint_ls_kickstart(void)
 {
-   displayStringAt(Font,win.x+12,win.y+win.t+TAB_HEIGHT+10+12+2+25+50+16+16+16+16   ,(uint8_t*)"Kickstart ",LEFT_MODE);
+   /* Label pinned to its widget, not to a copy of the widget's position chain. */
+   displayStringAt(Font,win.x+12,ls_kickstart->y+2,(uint8_t*)"Kickstart ",LEFT_MODE);
    LISTSEL(ls_kickstart->x,ls_kickstart->y,ls_kickstart->w,ls_kickstart->h);
    displayStringAt(Font,ls_kickstart->x+18,ls_kickstart->y+2,(uint8_t *)ls_kickstart->text[ls_kickstart->selected_item],LEFT_MODE);
 }
 void paint_ls_kickstart_ext(void)
 {
-   displayStringAt(Font,win.x+12,win.y+win.t+TAB_HEIGHT+10+12+2+25+50+16+16+16+16+17,(uint8_t*)"Ext Kicks.",LEFT_MODE);
+   displayStringAt(Font,win.x+12,ls_kickstart_ext->y+2,(uint8_t*)"Ext Kicks.",LEFT_MODE);
    LISTSEL(ls_kickstart_ext->x,ls_kickstart_ext->y,ls_kickstart_ext->w,ls_kickstart_ext->h);
    displayStringAt(Font,ls_kickstart_ext->x+18,ls_kickstart_ext->y+2,(uint8_t *)ls_kickstart_ext->text[ls_kickstart_ext->selected_item],LEFT_MODE);
 }
 void paint_ls_screen_res(void)
 {
-   displayStringAt(Font,win.x+12,win.y+win.t+TAB_HEIGHT+10+12+2+25+50+10,(uint8_t*)"Boot Screen Res",LEFT_MODE);
+   displayStringAt(Font,win.x+12+lay_dx(TAB_INFO),ls_screen_res->y+2,(uint8_t*)"Boot Screen Res",LEFT_MODE);
    LISTSEL(ls_screen_res->x,ls_screen_res->y,ls_screen_res->w,ls_screen_res->h);
    displayStringAt(Font,ls_screen_res->x+18,ls_screen_res->y+2,(uint8_t *)ls_screen_res->text[ls_screen_res->selected_item],LEFT_MODE);
 }
@@ -338,7 +345,7 @@ void paint_ls_timings(void)
 }
 void paint_ls_arm_frequency(void)
 {
-   displayStringAt(Font,win.x+12+224,win.y+win.t+TAB_HEIGHT+10+12+2+25+50+10,(uint8_t*)"ARM freq (MHz)",LEFT_MODE);
+   displayStringAt(Font,/*win.x+12+224*/ls_arm_frequency->x-25,win.y+win.t+TAB_HEIGHT+10+12+2+25+50+10,(uint8_t*)"ARM freq (MHz)",LEFT_MODE);
    LISTSEL(ls_arm_frequency->x,ls_arm_frequency->y,ls_arm_frequency->w,ls_arm_frequency->h);
    displayStringAt(Font,ls_arm_frequency->x+18,ls_arm_frequency->y+2,(uint8_t *)ls_arm_frequency->text[ls_arm_frequency->selected_item],LEFT_MODE);
 }

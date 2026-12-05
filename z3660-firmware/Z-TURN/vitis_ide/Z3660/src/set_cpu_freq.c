@@ -101,7 +101,7 @@ int set_cpu_frequency(uint32_t target_freq_mhz) {
     __asm__ volatile ("dsb sy");
     for(volatile int i = 0; i < 10000; i++);
     
-    // 6. Hacer RESET del PLL (bit 0 = 1) - PASO CRÍTICO
+    // 6. RESET the PLL (bit 0 = 1)
     Xil_Out32(XSLCR_ARM_PLL_CTRL_ADDR, new_pll | 0x11); // BYPASS=1 + RESET=1
     __asm__ volatile ("dsb sy");
     for(volatile int i = 0; i < 10000; i++);

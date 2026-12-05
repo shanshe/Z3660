@@ -57,6 +57,7 @@ enum piscsi_cmds {
    // Read-only device-type register. SINGLE SOURCE OF TRUTH for the peripheral
    // device type: 0x00 = direct-access disk, 0x05 = read-only CD-ROM.
    PISCSI_CMD_PDT          = 0xA0,
+   PISCSI_CMD_STATUS       = 0xA4,
 
    PISCSI_DBG_MSG          = 0x100,
    PISCSI_DBG_VAL1         = 0x110,

@@ -1,5 +1,7 @@
 #include "tabs.h"
+#include "layout.h"
 #include "../config_file.h"
+#include "../ztop_core/ztop_nav.h"
 #include <stdio.h>
 #include "button.h"
 #include "list_button.h"
@@ -186,6 +188,7 @@ void init_tabs(void)
    init_tab_preset();
    init_tab_timings();
 
+   ztop_nav_init();
    selected_tab=TAB_INFO;
 }
 void tab_change(Tab *t, uint8_t select)
@@ -195,7 +198,7 @@ void tab_change(Tab *t, uint8_t select)
    if(t==t_info)
    {
       if(select)
-         selected_tab=TAB_INFO;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_INFO);
       TAB(t_boot,0);
       TAB(t_scsi,0);
       TAB(t_adf,0);
@@ -206,7 +209,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_boot)
    {
       if(select)
-         selected_tab=TAB_BOOT;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_BOOT);
       TAB(t_info,0);
       TAB(t_scsi,0);
       TAB(t_adf,0);
@@ -217,7 +220,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_scsi)
    {
       if(select)
-         selected_tab=TAB_SCSI;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_SCSI);
       TAB(t_info,0);
       TAB(t_boot,0);
       TAB(t_adf,0);
@@ -228,7 +231,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_adf)
    {
       if(select)
-         selected_tab=TAB_ADF;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_ADF);
       TAB(t_info,0);
       TAB(t_boot,0);
       TAB(t_scsi,0);
@@ -239,7 +242,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_misc)
    {
       if(select)
-         selected_tab=TAB_MISC;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_MISC);
       TAB(t_info,0);
       TAB(t_boot,0);
       TAB(t_scsi,0);
@@ -250,7 +253,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_preset)
    {
       if(select)
-         selected_tab=TAB_PRESET;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_PRESET);
       TAB(t_info,0);
       TAB(t_boot,0);
       TAB(t_scsi,0);
@@ -261,7 +264,7 @@ void tab_change(Tab *t, uint8_t select)
    else if(t==t_timings)
    {
       if(select)
-         selected_tab=TAB_TIMINGS;
+         selected_tab=(Tabs)ztop_nav_set(ZT_TAB_TIMINGS);
       TAB(t_info,0);
       TAB(t_boot,0);
       TAB(t_scsi,0);
@@ -397,26 +400,29 @@ void paint_tab_info(void)
             "LTC (060 THERM) (C)",
       };
       for(unsigned int j=0;j<sizeof(labels1)/sizeof(labels1[0]);j++)
-         displayStringAt(Font,win.x+ 12,win.y+win.t+TAB_HEIGHT+10+j*(Font->Height+5),(uint8_t*)text_labels1[j],LEFT_MODE);
+         displayStringAt(Font,win.x+ 12+lay_dx(TAB_INFO),win.y+win.t+TAB_HEIGHT+10+j*(Font->Height+5)+lay_dy(TAB_INFO),(uint8_t*)text_labels1[j],LEFT_MODE);
       for(unsigned int j=0;j<sizeof(labels2)/sizeof(labels2[0]);j++)
-         displayStringAt(Font,win.x+200,win.y+win.t+TAB_HEIGHT+10+j*(Font->Height+5),(uint8_t*)text_labels2[j],LEFT_MODE);
+         displayStringAt(Font,win.x+200+lay_dx(TAB_INFO),win.y+win.t+TAB_HEIGHT+10+j*(Font->Height+5)+lay_dy(TAB_INFO),(uint8_t*)text_labels2[j],LEFT_MODE);
    }
    for(unsigned int j=0;j<sizeof(labels1)/sizeof(labels1[0]);j++)
-      TEXTFIELD(win.x+10+    125,win.y+win.t+TAB_HEIGHT+8+j*(Font->Height+5),50,15,(uint8_t*)labels1[j],0x00000000);
+      TEXTFIELD(win.x+10+    125+lay_dx(TAB_INFO),win.y+win.t+TAB_HEIGHT+8+j*(Font->Height+5)+lay_dy(TAB_INFO),50,15,(uint8_t*)labels1[j],0x00000000);
    for(unsigned int j=0;j<sizeof(labels2)/sizeof(labels2[0]);j++)
-      TEXTFIELD(win.x+10+200+125,win.y+win.t+TAB_HEIGHT+8+j*(Font->Height+5),50,15,(uint8_t*)labels2[j],0x00000000);
+      TEXTFIELD(win.x+10+200+125+lay_dx(TAB_INFO),win.y+win.t+TAB_HEIGHT+8+j*(Font->Height+5)+lay_dy(TAB_INFO),50,15,(uint8_t*)labels2[j],0x00000000);
    if(t_info->is_painted==0)
    {
 //   if(b_refresh.tab==1) // hide this button as it is now auto refreshing
 //      BUTTON(b_refresh.x,b_refresh.y,b_refresh.w,b_refresh.h,b_refresh.text);
-      displayStringAt(Font,win.x+12 ,win.y+win.t+TAB_HEIGHT+22+25+80   ,(uint8_t*)" Doubled Cursor",LEFT_MODE);
-      displayStringAt(Font,win.x+12 ,win.y+win.t+TAB_HEIGHT+22+25+80+16,(uint8_t*)"Mon. Switch CTS",LEFT_MODE);
-      displayStringAt(Font,win.x+12 ,win.y+win.t+TAB_HEIGHT+22+25+80+32,(uint8_t*)"Mon. Switch SEL",LEFT_MODE);
-      displayStringAt(Font,win.x+152,win.y+win.t+TAB_HEIGHT+22+25+80+16,(uint8_t*)" CTS act. level",LEFT_MODE);
-      displayStringAt(Font,win.x+152,win.y+win.t+TAB_HEIGHT+22+25+80+32,(uint8_t*)" SEL act. level",LEFT_MODE);
+      /* Labels pinned to their own checkbox (1 px into the row); the x stays a
+       * literal because they are left-hand labels, not the widget's own text. */
+      displayStringAt(Font,win.x+12 +lay_dx(TAB_INFO),cb_doubled_cursor->y+1      ,(uint8_t*)" Doubled Cursor",LEFT_MODE);
+      displayStringAt(Font,win.x+12 +lay_dx(TAB_INFO),cb_monitor_switch_CTS->y+1  ,(uint8_t*)"Mon. Switch CTS",LEFT_MODE);
+      displayStringAt(Font,win.x+12 +lay_dx(TAB_INFO),cb_monitor_switch_SEL->y+1  ,(uint8_t*)"Mon. Switch SEL",LEFT_MODE);
+      displayStringAt(Font,win.x+152+lay_dx(TAB_INFO),cb_monitor_switch_CTS_level->y+1,(uint8_t*)" CTS act. level",LEFT_MODE);
+      displayStringAt(Font,win.x+152+lay_dx(TAB_INFO),cb_monitor_switch_SEL_level->y+1,(uint8_t*)" SEL act. level",LEFT_MODE);
       paint_checkboxes();
 
       paint_b_apply_screen();
+      paint_b_apply_all_info();
 
       paint_ls_screen_res();
       paint_ls_arm_frequency();
@@ -428,7 +434,9 @@ void paint_tab_boot(void)
    clear_tab();
    paint_slider_cpufreq();
 
-   TEXTFIELD(win.x+10+38,win.y+win.t+TAB_HEIGHT+8+(Font->Height+3),120,(Font->Height+1)*NUM_BOOT_MODE_LABELS+3,"",0x00000000);
+   /* The field is the list's own frame: take the rect from the widget so the two can
+    * never drift apart (test_layout's overlap check relies on them coinciding). */
+   TEXTFIELD(b_list_emu->x,b_list_emu->y,b_list_emu->w,b_list_emu->h,"",0x00000000);
    b_list_emu_action();
    paint_b_apply_boot_mode();
    paint_b_apply_all_boot();
@@ -438,8 +446,9 @@ void paint_tab_boot(void)
    displayStringAt(Font,win.x+224,win.y+win.t+TAB_HEIGHT+10+12+2+25+32,(uint8_t*)"AUTOC RTG enabled",LEFT_MODE);
    displayStringAt(Font,win.x+224,win.y+win.t+TAB_HEIGHT+10+12+2+25+48,(uint8_t*)"     TEST enabled",LEFT_MODE);
    displayStringAt(Font,win.x+224,win.y+win.t+TAB_HEIGHT+10+12+2+25+64,(uint8_t*)"  CPU RAM enabled",LEFT_MODE);
-   displayStringAt(Font,win.x+ 24,win.y+win.t+TAB_HEIGHT+10+12+2+25+80,(uint8_t*)"    MOUNT SD 0x76",LEFT_MODE);
-   displayStringAt(Font,win.x+ 24,win.y+win.t+TAB_HEIGHT+10+12+2+25+96,(uint8_t*)"    MOUNT SD ROOT",LEFT_MODE);
+   /* Labels pinned to their own checkboxes, which now follow the boot-mode list. */
+   displayStringAt(Font,win.x+ 24,cb_mount_sd_0x76->y+3,(uint8_t*)"    MOUNT SD 0x76",LEFT_MODE);
+   displayStringAt(Font,win.x+ 24,cb_mount_sd_root->y+3,(uint8_t*)"    MOUNT SD ROOT",LEFT_MODE);
 
    paint_checkboxes();
 

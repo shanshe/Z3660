@@ -10,12 +10,12 @@
 #include <string.h>
 #include <stdlib.h>
 #include "platform.h"
-#include "rtg/zzregs.h"
+#include "z3660_rtg_lib/zzregs.h"
 #include "video.h"
 #include "memorymap.h"
-#include "rtg/zz_video_modes.h"
-#include "rtg/gfx.h"
-#include "pl_mpeg.h"
+#include "z3660_rtg_lib/zz_video_modes.h"
+#include "z3660_rtg_lib/gfx.h"
+#include "z3660_rtg_lib/mpg/pl_mpeg.h"
 #include "xparameters.h"
 #include "xil_cache.h"
 
@@ -62,15 +62,17 @@ extern void plm_frame_to_bgra_custom(plm_frame_t *frame, uint8_t *dest);
 
 // External video functions
 extern void video_mode_init(int mode, int scalemode, int colormode);
+extern const char *video_mode_who;
 extern void set_fb(uint32_t* fb_, uint32_t pitch);
 
 // External video functions
 extern void video_mode_init(int mode, int scalemode, int colormode);
+extern const char *video_mode_who;
 extern void set_fb(uint32_t* fb_, uint32_t pitch);
 
 #include "z3660_mpeg_handler.h"
 #include "mpg/libmpeg_arm/mpeg2dec_arm_comm_arm.h"
-#include "../main.h"
+#include "main.h"
 
 // Global variables
 arm_decoder_shared_arm_t *bridge_state_arm = NULL;
@@ -100,6 +102,12 @@ static inline uint64_t be64_to_host(uint64_t x) {
 #define MPEG_FIFO_SIZE          (1024 * 1024)  // 1MB FIFO for MPEG data
 
 #include "mpg/pl_mpeg_arm/pl_mpeg_handler.h"
+#include "z3660_rtg_lib/mpg/pl_mpeg_hal.h"
+
+// Implementation of the MPEG decoder HAL callback (L2 cache flush)
+void plm_hal_flush_cache(uintptr_t addr, uint32_t len) {
+    Xil_L2CacheFlushRange(addr, len);
+}
 
 // FPGA register base address
 #define REG_BASE_ADDRESS XPAR_Z3660_0_BASEADDR
@@ -140,7 +148,7 @@ int z3660_mpeg_process_command(uint32_t command) {
             // Convert Amiga offset to ARM address
             // Amiga sees RTG RAM at 0x10000000 (ARM is at 0x18000000) and FIFO at offset 0x07A00000
             // ARM needs to map this to its address space
-            fifo_buffer = (uint8_t*)((uint32_t)RTG_BASE + fifo_offset);  // Convert to ARM address
+            fifo_buffer = (uint8_t*)((uintptr_t)RTG_BASE + fifo_offset);  // Convert to ARM address
 /*
             printf("[Z3660 MPEG ARM] FIFO configuration:\n");
             printf("  FIFO offset (Amiga): 0x%08lx\n", (unsigned long)fifo_offset);
@@ -235,6 +243,9 @@ int z3660_mpeg_process_command(uint32_t command) {
                 
                 if (result >= 0) {
                     bridge_state_arm->frames_decoded = be32_to_host(result);
+                    // Sync video dimensions to parameters for Amiga side
+                    mpeg_param_registers[0] = bridge_state_arm->frame_width;
+                    mpeg_param_registers[1] = bridge_state_arm->frame_height;
                     // Flush cache to ensure Amiga sees the update
                     Xil_DCacheFlushRange((uintptr_t)&bridge_state_arm->frames_decoded, sizeof(uint32_t));
                 }

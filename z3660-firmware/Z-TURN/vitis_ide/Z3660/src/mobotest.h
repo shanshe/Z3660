@@ -2,6 +2,7 @@
 #define MOBOTEST_H
 
 void mobotest(int sw1_is_down);
+void amiga_memory_test(void);
 void update_sd(void);
 
 #define CPLD_PROGRAMMING

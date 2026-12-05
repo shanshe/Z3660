@@ -11,72 +11,35 @@
 #include "xscugic.h"
 #include "xil_cache.h"
 #include "xil_cache_l.h"
-#include "rtg/zzregs.h"
+#include "z3660_rtg_lib/zzregs.h"
+#include "z3660_rtg_lib/video_library.h"
 
 #define L1_CACHE_ENABLED
 #define L2_CACHE_ENABLED
 //#define NO_L1_CACHE_FLUSH
 //#define NO_L2_CACHE_FLUSH
 
+#define OP_PALETTE 3
+#define OP_PALETTE_HI 19
+
 void handle_cache_flush(uint32_t address,uint32_t size);
 
-typedef struct {
-   uint32_t* framebuffer;
-
-   uint32_t framebuffer_size;
-
-   uint16_t video_mode;
-   uint16_t colormode;
-   uint16_t scalemode;
-
-   uint32_t vmode_hsize;
-   uint32_t vmode_vsize;
-   uint32_t vmode_hdiv;
-   uint32_t vmode_vdiv;
-
-   uint16_t videocap_video_mode;
-
-   uint16_t interlace_old;
-   uint16_t videocap_ntsc_old;
-   uint16_t videocap_enabled_old;
-   uint16_t split_request_pos;
-   uint16_t split_pos;
-   uint32_t bgbuf_offset;
-
-   uint32_t framebuffer_pan_offset;
-   uint32_t framebuffer_pan_width;
-   uint8_t scandoubler_mode_adjust;
-
-   uint16_t sprite_showing;
-   int16_t sprite_x;
-   int16_t sprite_x_adj;
-   int16_t sprite_x_base;
-   int16_t sprite_y;
-   int16_t sprite_y_adj;
-   int16_t sprite_y_base;
-   int16_t sprite_x_offset;
-   int16_t sprite_y_offset;
-   uint8_t sprite_width;
-   uint8_t sprite_height;
-   uint32_t sprite_colors[4];
-
-   uint8_t card_feature_enabled[CARD_FEATURE_NUM];
-} ZZ_VIDEO_STATE;
+/* The ZZ_VIDEO_STATE struct and the video prototypes shared with the
+ * RTG library are defined in rtg/video_library.h (single source). If the
+ * struct is modified, only that file is modified. */
 
 ZZ_VIDEO_STATE* video_init();
 
 void isr_video(void *dummy);
 int set_framebuffer_address(int hsize, int vsize, int hdiv, int vdiv, uint32_t bufpos);
-void video_formatter_write(uint32_t data, uint16_t op);
-uint32_t video_formatter_read(uint16_t op);
-void video_formatter_valign(void);
-void hw_sprite_show(int show);
-void update_hw_sprite(uint8_t *data, int double_sprite, int hires_sprite);
-void update_hw_sprite_clut(uint8_t *data_, uint8_t *colors, uint16_t w, uint16_t h, uint8_t keycolor, int double_sprite, int hires_sprite);
-void update_hw_sprite_pos();
 void clip_hw_sprite(int16_t offset_x, int16_t offset_y);
-void clear_hw_sprite();
 void video_reset(void);
 void video_mode_reset(void);
+
+/* Fills temp_preset_video_mode with the custom video mode parameters sent
+ * by the driver (ZZ_CUSTOM_VIDMODE_DATA). When VMODE_PARAM_PHZ arrives it
+ * computes the pixel clock and copies the mode to preset_video_modes[custom_video_mode].
+ * Replicates the beta 21 handler (rtg.c). */
+void set_custom_vmode_param(uint32_t param, uint32_t data);
 
 #endif /* SRC_VIDEO_H_ */

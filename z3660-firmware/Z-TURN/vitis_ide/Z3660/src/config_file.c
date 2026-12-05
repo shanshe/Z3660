@@ -1,7 +1,7 @@
 /*
  * config_file.c
  *
- *  Created on: 28 feb. 2023
+ *  Created on: 28 Feb 2023
  *      Author: shanshe
  */
 #include <ff.h>
@@ -17,6 +17,11 @@ CONFIG config,default_config,temp_config;
 extern SHARED *shared;
 extern uint8_t EmacPsMAC[6];
 
+/* Set while parsing. adf_fileN (numbered) and adf_file (wildcard) are two ways
+ * of filling the same list, so the cfg is warned when both show up. Reset per
+ * read. */
+static int adf_fileN_used = 0;
+static int adf_file_dir_used = 0;
 const char *config_item_names[CONFITEM_NUM] = {
       "NONE",
       "bootmode",
@@ -116,6 +121,28 @@ const char *config_item_names[CONFITEM_NUM] = {
       "kickstart7",
       "kickstart8",
       "kickstart9",
+      "kickstart10",
+      "kickstart11",
+      "kickstart12",
+      "kickstart13",
+      "kickstart14",
+      "kickstart15",
+      "kickstart16",
+      "kickstart17",
+      "kickstart18",
+      "kickstart19",
+      "kickstart20",
+      "kickstart21",
+      "kickstart22",
+      "kickstart23",
+      "kickstart24",
+      "kickstart25",
+      "kickstart26",
+      "kickstart27",
+      "kickstart28",
+      "kickstart29",
+      "kickstart30",
+      "kickstart31",
       "ext_kickstart0",
       "ext_kickstart1",
       "ext_kickstart2",
@@ -126,6 +153,28 @@ const char *config_item_names[CONFITEM_NUM] = {
       "ext_kickstart7",
       "ext_kickstart8",
       "ext_kickstart9",
+      "ext_kickstart10",
+      "ext_kickstart11",
+      "ext_kickstart12",
+      "ext_kickstart13",
+      "ext_kickstart14",
+      "ext_kickstart15",
+      "ext_kickstart16",
+      "ext_kickstart17",
+      "ext_kickstart18",
+      "ext_kickstart19",
+      "ext_kickstart20",
+      "ext_kickstart21",
+      "ext_kickstart22",
+      "ext_kickstart23",
+      "ext_kickstart24",
+      "ext_kickstart25",
+      "ext_kickstart26",
+      "ext_kickstart27",
+      "ext_kickstart28",
+      "ext_kickstart29",
+      "ext_kickstart30",
+      "ext_kickstart31",
       "sound_language",
       "enable_test",
       "bootscreen_resolution",
@@ -136,6 +185,7 @@ const char *config_item_names[CONFITEM_NUM] = {
       "boot_delay",
       "sd_clock",
       "monitor_switch",
+      "adf_menu_key",
       "test_range0",
       "test_range1",
       "test_range2",
@@ -145,6 +195,11 @@ const char *config_item_names[CONFITEM_NUM] = {
       "test_range6",
       "test_range7",
       "arm_frequency",
+      "adf_file",
+      "hdf_file",
+      "iso_file",
+      "kickstart_file",
+      "ext_kickstart_file",
 };
 const char *bootmode_names[BOOTMODE_NUM] = {
       "MOBOCPU",
@@ -154,6 +209,7 @@ const char *bootmode_names[BOOTMODE_NUM] = {
       "UAEJIT_030",
       "UAE_040",
       "UAEJIT_040",
+      "EMU68",
 };
 const char *yesno_names[YESNO_NUM] = {
       "NO",
@@ -187,27 +243,249 @@ const char *arm_frequency_names[FREQ_NUM] = {
       "1267",
       "1300",
 };
+/* Case-insensitive compare of two NUL-terminated strings. Used for the extension
+ * filter and for the alphabetical sort. Written by hand instead of using
+ * strcasecmp() so the bare-metal build needs no extra header. */
+static int img_stricmp(const char *a, const char *b)
+{
+   for (;;) {
+      unsigned char ca = (unsigned char)*a++;
+      unsigned char cb = (unsigned char)*b++;
+      if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+      if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+      if (ca != cb || ca == 0)
+         return (int)ca - (int)cb;
+   }
+}
+
+/* Names the filesystems leave lying around that must never become a disk image:
+ * hidden files (".DS_Store", the macOS "._*" companions), Office lock files and
+ * the usual temp/cache leftovers. The SD card is prepared on a Mac or a PC, so
+ * this does happen in practice. */
+static int img_name_is_junk(const char *name)
+{
+   static const char *const junk[] = { "thumbs.db", "desktop.ini", NULL };
+   const char *dot;
+   int i;
+
+   if (name[0] == '.')
+      return 1;                                 /* hidden */
+   if (name[0] == '~' && name[1] == '$')
+      return 1;                                 /* Office lock file */
+   dot = strrchr(name, '.');
+   if (dot != NULL && (img_stricmp(dot, ".tmp") == 0 || img_stricmp(dot, ".bak") == 0))
+      return 1;
+   for (i = 0; junk[i] != NULL; i++)
+      if (img_stricmp(name, junk[i]) == 0)
+         return 1;
+   return 0;
+}
+
+/* Presets used to store the INDEX of the image inside the list, which breaks as soon
+ * as a file is added or removed: with the wildcard listing the whole list shifts.
+ * They store the PATH now, and this turns a path back into an index against the
+ * list the cfg has just built. Returns -1 when the file is no longer listed.
+ * The two formats are told apart by the root PREFIX, never by a leading digit:
+ * "1:/adf/x.adf" starts with a digit too. */
+static int img_path_to_index(char *list, int max, int path_max, const char *path)
+{
+   int k;
+
+   for (k = 0; k < max; k++)
+      if (list[k * path_max] != 0 && img_stricmp(list + k * path_max, path) == 0)
+         return k;
+   return -1;
+}
+
+/* A CD image is one whose name ends in .iso. The EXTENSION is the criterion, not
+ * the config key it happened to be declared with: hdfN and isoN are interchangeable
+ * now, both just fill the shared pool. */
+int img_cd_target_from_ext(const char *path)
+{
+   size_t n = strlen(path);
+
+   return (n > 4 && img_stricmp(path + n - 4, ".iso") == 0);
+}
+
+/* Core of the wildcard expander: it works on an array of POINTERS so the same code
+ * serves both the flat image pools (config.adf, config.hdf) and the kickstart fields,
+ * which are individual arrays rather than one block. path_max is the capacity of one
+ * entry, used only to bound the copies.
+ *
+ * ext filters by extension, case-insensitive; NULL means any name. That NULL is what
+ * the HDF pool needs (people name images .hdf, .hda, .hd0, ...) and also the
+ * kickstarts, whose files turn up as .rom, .bin, .kick, ... Subdirectories and the
+ * junk names are skipped always. tag is only used in the log.
+ *
+ * It APPENDS: starts after the last entry already filled, so the explicit adf_fileN /
+ * hdfN / kickstartN lines keep their slot and the directory fills the rest. Sorts what
+ * it wrote, clears the tail of the list, and skips names already present.
+ * Returns how many entries were written. spec arrives with DEFAULT_ROOT applied. */
+static int img_expand_dir_ptrs(char **ptrs, int max, int path_max, const char *spec,
+                               int first_index, const char *ext, const char *tag)
+{
+   DIR dir;
+   FILINFO fno;
+   FRESULT res;
+   char base[ADF_PATH_MAX + 32];
+   char tmp[ADF_PATH_MAX];
+   char *star;
+   int count = 0, dropped = 0, skipped = 0, i, j;
+
+   snprintf(base, sizeof(base), "%s", spec);
+   star = strrchr(base, '*');
+   if (star == NULL) {
+      printf("[CFG] %s %s: no wildcard, ignored\n", tag, spec);
+      return 0;
+   }
+   *star = 0;                        /* keep the directory part only */
+
+   {
+      int start = first_index;
+
+      for (i = first_index; i < max; i++)
+         if (ptrs[i][0] != 0)
+            start = i + 1;
+      first_index = start;
+   }
+
+   res = f_opendir(&dir, base);
+   if (res != FR_OK) {
+      printf("[CFG] %s %s: cannot open directory (%d)\n", tag, base, res);
+      return 0;
+   }
+
+   for (;;) {
+      res = f_readdir(&dir, &fno);
+      if (res != FR_OK || fno.fname[0] == 0)
+         break;                      /* read error, or end of directory */
+      if (fno.fattrib & (AM_DIR | 0x08))
+         continue;                   /* subdirectory, or the volume label: FatFs
+                                      * exposes the label as a pseudo-entry */
+      if (img_name_is_junk(fno.fname))
+         continue;
+      if (ext != NULL) {
+         size_t nl = strlen(fno.fname), ne = strlen(ext);
+
+         if (nl < ne || img_stricmp(fno.fname + nl - ne, ext) != 0)
+            continue;                /* not the wanted extension */
+      }
+      {
+         char full[ADF_PATH_MAX];
+         int dup = 0, k, n;
+
+         /* The return value is checked, not discarded: it is the only way to know the
+          * name did not fit, and it is also what tells the compiler the truncation is
+          * handled (ignored, -Wformat-truncation fires). */
+         n = snprintf(full, sizeof(full), "%s%s", base, fno.fname);
+         if (n < 0 || (size_t)n >= sizeof(full))
+            printf("[CFG] %s: path too long (%d chars, room for %d), TRUNCATED: %s\n",
+                   tag, n, (int)sizeof(full) - 1, full);
+         /* Do not add what is already listed: an explicit numbered line may name
+          * a file the directory also holds, and a duplicate shows up twice. */
+         for (k = 0; k < max; k++) {
+            if (ptrs[k][0] != 0 && img_stricmp(ptrs[k], full) == 0) {
+               dup = 1;
+               break;
+            }
+         }
+         if (dup) {
+            skipped++;
+            continue;
+         }
+         if (count >= max - first_index) {
+            dropped++;
+            continue;
+         }
+         if (strlen(full) >= (size_t)path_max)
+            printf("[CFG] %s: path too long (%u chars, room for %d), TRUNCATED: %s\n",
+                   tag, (unsigned)strlen(full), path_max - 1, full);
+         snprintf(ptrs[first_index + count], path_max, "%s", full);
+      }
+      count++;
+   }
+   f_closedir(&dir);
+
+   /* Insertion sort by name, inside the range we just wrote. */
+   for (i = first_index + 1; i < first_index + count; i++) {
+      snprintf(tmp, sizeof(tmp), "%s", ptrs[i]);
+      for (j = i - 1; j >= first_index && img_stricmp(ptrs[j], tmp) > 0; j--)
+         snprintf(ptrs[j + 1], path_max, "%s", ptrs[j]);
+      snprintf(ptrs[j + 1], path_max, "%s", tmp);
+   }
+
+   /* Clear the tail: an explicit line may have filled a slot this listing does
+    * not reach, and a stale name there would show as a phantom entry. */
+   for (i = first_index + count; i < max; i++)
+      ptrs[i][0] = 0;
+
+   if (dropped || skipped)
+      printf("[CFG] %s %s: %d entries%s%s (max=%d)\n", tag, base, count,
+             first_index > 0 ? ", appended to the existing list" : "",
+             dropped ? ", some dropped (list full)" : (skipped ? ", duplicates skipped" : ""),
+             max);
+   else if (first_index > 0)
+      printf("[CFG] %s %s: %d entries, appended after %d already listed\n",
+             tag, base, count, first_index);
+   else
+      printf("[CFG] %s %s: %d entries\n", tag, base, count);
+   return count;
+}
+
+/* Front end for the flat pools: config.adf and config.hdf are [max][path_max]
+ * blocks, so the pointers are just a walk over the block. */
+#define IMG_EXPAND_MAX 32
+static int img_expand_dir(char *list, int max, int path_max, const char *spec,
+                          int first_index, const char *ext, const char *tag)
+{
+   char *ptrs[IMG_EXPAND_MAX];
+   int i;
+
+   if (max > IMG_EXPAND_MAX) {
+      printf("[CFG] %s: list of %d does not fit the expander (%d)\n", tag, max, IMG_EXPAND_MAX);
+      return 0;
+   }
+   for (i = 0; i < max; i++)
+      ptrs[i] = list + i * path_max;
+   return img_expand_dir_ptrs(ptrs, max, path_max, spec, first_index, ext, tag);
+}
+
 void print_line(FIL *fil, char* line_in, ...)
 {
    va_list args;
    UINT NumBytesWritten;
-   char line[100];
    va_start(args, line_in);
-   sprintf(line,line_in, args);
-   f_write(fil, line, strlen(line),&NumBytesWritten);
+   /* arm64 (fs-uae and the host) has va_list as a STRUCT and also sprintf
+    * overflows a buffer of 100: a roomy buffer with vsnprintf is needed.
+    * arm32 (firmware) uses va_list pointer and the original sprintf is fine. A single
+    * file for the three platforms: it is linked from fs-uae/host. */
+#if defined(__aarch64__)
+   {
+      char line[512];
+      vsnprintf(line, sizeof(line), line_in, args);
+      f_write(fil, line, strlen(line), &NumBytesWritten);
+   }
+#else
+   {
+      char line[100];
+      sprintf(line, line_in, args);
+      f_write(fil, line, strlen(line), &NumBytesWritten);
+   }
+#endif
+   va_end(args);
 }
 void load_default_config(void)
 {
    config.boot_mode=UAEJIT_040;
-   for(int i=0;i<20;i++)
+   for(int i=0;i<HDF_MAX;i++)
       config.hdf[i][0]=0;
-   for(int i=0;i<20;i++)
+   for(int i=0;i<ADF_MAX;i++)
       config.adf[i][0]=0;
    for(int i=0;i<7;i++)
       config.scsi_num[i]=-1;
    for(int i=0;i<8;i++)
       config.adf_num[i]=-1;
-   for(int i=0;i<20;i++)
+   for(int i=0;i<HDF_MAX;i++)
       config.is_iso[i]=0;
    config.scsiboot=0;
    config.autoconfig_ram=0;
@@ -219,27 +497,9 @@ void load_default_config(void)
    config.temperature=27.0;
    config.cpufreq=CPUFREQ_MIN;
    config.kickstart=0;
-   config.kickstart0[0]=0;
-   config.kickstart1[0]=0;
-   config.kickstart2[0]=0;
-   config.kickstart3[0]=0;
-   config.kickstart4[0]=0;
-   config.kickstart5[0]=0;
-   config.kickstart6[0]=0;
-   config.kickstart7[0]=0;
-   config.kickstart8[0]=0;
-   config.kickstart9[0]=0;
+   for(int i=0;i<KICK_MAX;i++) config.kickstart_file[i][0]=0;
    config.ext_kickstart=0;
-   config.ext_kickstart0[0]=0;
-   config.ext_kickstart1[0]=0;
-   config.ext_kickstart2[0]=0;
-   config.ext_kickstart3[0]=0;
-   config.ext_kickstart4[0]=0;
-   config.ext_kickstart5[0]=0;
-   config.ext_kickstart6[0]=0;
-   config.ext_kickstart7[0]=0;
-   config.ext_kickstart8[0]=0;
-   config.ext_kickstart9[0]=0;
+   for(int i=0;i<KICK_MAX;i++) config.ext_kickstart_file[i][0]=0;
    strcpy(config.sound_language,"eng");
    config.enable_test=0;
    config.bootscreen_resolution=RES_800x600;
@@ -253,6 +513,10 @@ void load_default_config(void)
    memcpy(&default_config,&config,sizeof(CONFIG));
    config.monitor_switch=0;
    config.arm_frequency=FREQ_667;
+   /* ADF disk-change menu magic key. Default AMIGA+F10; "NONE" disables it.
+    * Kept with monitor_switch/arm_frequency so it survives into config (the
+    * preset files may override it, but a fresh z3660cfg.txt gets this). */
+   strcpy(config.adf_menu_key,"AMIGA+F10");
 }
 void write_config_file(char *filename)
 {
@@ -263,11 +527,12 @@ void write_config_file(char *filename)
    print_line(&fil,"\n");
    print_line(&fil,"##General Configuration\n");
    print_line(&fil,"\n");
-   print_line(&fil,"# Select boot mode:  \"MOBOCPU\" for Mother Board CPU, \"CPU\" for 060 CPU, \"MUSASHI\" \"UAE\" or \"UAEJIT\" for emulator\n");
+   print_line(&fil,"# Select boot mode:  \"MOBOCPU\" for Mother Board CPU, \"CPU\" for 060 CPU, \"MUSASHI\" \"UAE\" or \"UAEJIT\" for emulator, \"EMU68\" for the Emu68 68k JIT\n");
    print_line(&fil,"#bootmode MOBOCPU\n");
    print_line(&fil,"#bootmode CPU\n");
    print_line(&fil,"#bootmode MUSASHI\n");
    print_line(&fil,"#bootmode UAE\n");
+   print_line(&fil,"#bootmode EMU68\n");
    print_line(&fil,"bootmode UAEJIT\n");
    print_line(&fil,"\n");
    print_line(&fil,"# Select 060 CPU frequency in MHz\n");
@@ -275,17 +540,22 @@ void write_config_file(char *filename)
    print_line(&fil,"\n");
    print_line(&fil,"## Emulation Configuration\n");
    print_line(&fil,"\n");
-   print_line(&fil,"# Declare up to 9 kickstarts files. (1-9)\n");
+   print_line(&fil,"# Declare up to 31 kickstarts files (slots 1-31; slot 0 is the motherboard one).\n");
    print_line(&fil,"kickstart1 kicks/A4kOS322.rom\n");
    print_line(&fil,"kickstart2 kicks/DiagROM.rom\n");
    print_line(&fil,"kickstart3 kicks/A4kOS31.rom\n");
    print_line(&fil,"kickstart4 kicks/A4kOS321.rom\n");
-   print_line(&fil,"# Select the number (1-9) to map one of the above kickstarts on ARM's internal RAM, or 0 to use the installed kickstart on your Amiga\n");
+   print_line(&fil,"# Or declare a whole folder instead: kickstart_file kicks/* lists every\n");
+   print_line(&fil,"# file in it (any extension: .rom, .bin, .kick, ...) into slots 1-31,\n");
+   print_line(&fil,"# sorted by name. Slots already used by kickstartN keep theirs.\n");
+   print_line(&fil,"kickstart_file kicks/*\n");
+   print_line(&fil,"# Select one: the slot (1-31), the file name, or 0 to use the installed kickstart on your Amiga\n");
    print_line(&fil,"kickstart 1\n");
    print_line(&fil,"\n");
-   print_line(&fil,"# Declare up to 9 extended kickstarts files. (1-9)\n");
+   print_line(&fil,"# Declare up to 31 extended kickstarts files (slots 1-31).\n");
    print_line(&fil,"ext_kickstart1 kicks/kick060.rom\n");
-   print_line(&fil,"# Select the number (1-9) to map one of the above extended kickstarts on ARM's internal RAM, or 0 to use the installed extended kickstart on your Amiga (if any)\n");
+   print_line(&fil,"ext_kickstart_file kicks/*\n");
+   print_line(&fil,"# Select one: the slot (1-31), the file name, or 0 to use the installed extended kickstart (if any)\n");
    print_line(&fil,"ext_kickstart 1\n");
    print_line(&fil,"\n");
    print_line(&fil,"# Load scsi ROM on boot (boot from SCSI hdf files on SD)\n");
@@ -293,7 +563,7 @@ void write_config_file(char *filename)
    print_line(&fil,"scsiboot NO\n");
    print_line(&fil,"#scsiboot YES\n");
    print_line(&fil,"\n");
-   print_line(&fil,"# Declare your hdf files (from hdf0 to hdf19)\n");
+   print_line(&fil,"# Select your hdf files (from hdf0 to hdf19). Use isoX instead of hdfX to use ISO CD ROM files.\n");
    print_line(&fil,"#hdf0 hdf/A4000.hdf\n");
    print_line(&fil,"#hdf1 hdf/ZDH0.hdf\n");
    print_line(&fil,"#hdf2 hdf/Programs.hdf\n");
@@ -302,7 +572,10 @@ void write_config_file(char *filename)
    print_line(&fil,"scsi1 1\n");
    print_line(&fil,"#scsi2 2\n");
    print_line(&fil,"\n");
-   print_line(&fil,"# Declare your adf files (from adf_file0 to adf_file19)\n");
+   print_line(&fil,"# Declare your adf files. The preferred form is the wildcard, which\n");
+   print_line(&fil,"# lists every .adf of that directory alphabetically (no subfolders):\n");
+   print_line(&fil,"#adf_file adf/*\n");
+   print_line(&fil,"# The explicit form still works if you want a specific order:\n");
    print_line(&fil,"#adf_file0 adf/Install3.2.adf\n");
    print_line(&fil,"#adf_file1 adf/Classes3.2.adf\n");
    print_line(&fil,"#adf_file2 adf/Locale.adf\n");
@@ -378,6 +651,12 @@ void write_config_file(char *filename)
    print_line(&fil,"# Select a frequency in MHz for the ARM system (667, 767, 867, 900, 933, 967, 1000, 1033, 1067, 1100, 1133, 1167, 1200, 1233, 1267, 1300)\n");
    print_line(&fil,"arm_frequency 667\n");
    print_line(&fil,"\n");
+   print_line(&fil,"# Magic key that opens the ADF disk-change menu (RTG only).\n");
+   print_line(&fil,"# Modifiers AMIGA, LAMIGA, RAMIGA, CTRL, LCTRL, RCTRL, ALT, LALT, RALT,\n");
+   print_line(&fil,"# combined with '+', then the key. AMIGA/CTRL/ALT accept either side.\n");
+   print_line(&fil,"# Example keys: F1..F10, ESC, HELP or a letter. \"NONE\" disables the menu.\n");
+   print_line(&fil,"adf_menu_key AMIGA+F10\n");
+   print_line(&fil,"\n");
    f_close(&fil);
 
    printf("File %s written OK\n",filename);
@@ -449,6 +728,8 @@ int get_bootmode_type(char *cmd) {
    }
    if (strcmp(cmd, "UAE") == 0)
       return(UAE_040);
+   if (strcmp(cmd, "EMU68") == 0)
+      return(EMU68);
    if (strcmp(cmd, "UAEJIT") == 0)
       return(UAEJIT_040);
    return UAEJIT_040;
@@ -591,33 +872,22 @@ retry:
    memset(&config, 0x00, sizeof(CONFIG));
 //   sprintf(config.kickstart,""); // this produces a warning O_O
    config.boot_mode=UAEJIT_040;
-   config.kickstart0[0]=0;
-   config.kickstart1[0]=0;
-   config.kickstart2[0]=0;
-   config.kickstart3[0]=0;
-   config.kickstart4[0]=0;
-   config.kickstart5[0]=0;
-   config.kickstart6[0]=0;
-   config.kickstart7[0]=0;
-   config.kickstart8[0]=0;
-   config.kickstart9[0]=0;
-   config.ext_kickstart0[0]=0;
-   config.ext_kickstart1[0]=0;
-   config.ext_kickstart2[0]=0;
-   config.ext_kickstart3[0]=0;
-   config.ext_kickstart4[0]=0;
-   config.ext_kickstart5[0]=0;
-   config.ext_kickstart6[0]=0;
-   config.ext_kickstart7[0]=0;
-   config.ext_kickstart8[0]=0;
-   config.ext_kickstart9[0]=0;
+   for(int i=0;i<KICK_MAX;i++) config.kickstart_file[i][0]=0;
+   for(int i=0;i<KICK_MAX;i++) config.ext_kickstart_file[i][0]=0;
    strcpy(config.sound_language,"eng");
-   for(int i=0;i<20;i++)
+   /* ADF disk-change menu magic key. It is set here, BEFORE parsing, so that
+    * an old z3660cfg.txt (without the adf_menu_key line) does not leave the field
+    * at zero and the menu silently disabled. A file that DOES carry the
+    * line overwrites it when parsed. */
+   strcpy(config.adf_menu_key,"AMIGA+F10");
+   for(int i=0;i<HDF_MAX;i++)
       config.hdf[i][0]=0;
-   for(int i=0;i<20;i++)
+   for(int i=0;i<HDF_MAX;i++)
       config.is_iso[i]=0;
-   for(int i=0;i<20;i++)
+   for(int i=0;i<ADF_MAX;i++)
       config.adf[i][0]=0;
+   adf_fileN_used = 0;
+   adf_file_dir_used = 0;
    for(int i=0;i<7;i++)
       config.scsi_num[i]=-1;
    for(int i=0;i<8;i++)
@@ -673,19 +943,49 @@ retry:
 
       case CONFITEM_KICKSTART:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-         config.kickstart=get_int_type(cur_cmd);
-         if(config.kickstart==0)
+         /* A NAME (one of the declared kickstarts) or a slot number. The name is
+          * told apart by the root prefix, never by a leading digit: "1:/x" starts
+          * with a digit too. A name that is no longer declared falls back to the
+          * motherboard kickstart instead of silently selecting another file. */
+         if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
          {
-            if(verbose) printf("[CFG] Kickstart file selected: mobo kickstart.\n");
+            int n=img_path_to_index((char *)config.kickstart_file,KICK_MAX,KICK_PATH_MAX,cur_cmd);
+
+            config.kickstart=(n<0)?0:n;
+            if(verbose)
+            {
+               if(n<0) printf("[CFG] kickstart \"%s\" is not declared -> motherboard kickstart.\n", cur_cmd);
+               else printf("[CFG] Kickstart file selected: %s.\n", cur_cmd);
+            }
          }
          else
          {
-            if(verbose) printf("[CFG] Kickstart file selected: number %d.\n", config.kickstart);
+            config.kickstart=get_int_type(cur_cmd);
+            if(config.kickstart==0)
+            {
+               if(verbose) printf("[CFG] Kickstart file selected: mobo kickstart.\n");
+            }
+            else
+            {
+               if(verbose) printf("[CFG] Kickstart file selected: number %d.\n", config.kickstart);
+            }
          }
          break;
 
       case CONFITEM_EXT_KICKSTART:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
+         {
+            int n=img_path_to_index((char *)config.ext_kickstart_file,KICK_MAX,KICK_PATH_MAX,cur_cmd);
+
+            config.ext_kickstart=(n<0)?0:n;
+            if(verbose)
+            {
+               if(n<0) printf("[CFG] ext kickstart \"%s\" is not declared -> motherboard extended kickstart.\n", cur_cmd);
+               else printf("[CFG] Extended Kickstart file selected: %s.\n", cur_cmd);
+            }
+            break;
+         }
          config.ext_kickstart=get_int_type(cur_cmd);
          if(config.ext_kickstart==0)
          {
@@ -759,8 +1059,14 @@ retry:
       case CONFITEM_HDF18:
       case CONFITEM_HDF19: {
          int index=item-CONFITEM_HDF0;
+         int n;
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-         sprintf(config.hdf[index],"%s%s", DEFAULT_ROOT, cur_cmd);
+         /* Bounded, like the ADF one: config.hdf[] is a contiguous array, so an
+          * overlong path used to run over the next entry. Truncate and say so. */
+         n = snprintf(config.hdf[index], sizeof(config.hdf[index]), "%s%s", DEFAULT_ROOT, cur_cmd);
+         if (n < 0 || (size_t)n >= sizeof(config.hdf[index]))
+            printf("[CFG] hdf%d: path too long (%d chars, room for %d), TRUNCATED: %s\n",
+                   index, n, (int)sizeof(config.hdf[index]) - 1, config.hdf[index]);
          if(verbose) printf("[CFG] hdf%d file %s\n", index, config.hdf[index]);
          config.is_iso[index]=0; // a later hdfN replaces an earlier isoN in the same slot
          break;
@@ -786,10 +1092,39 @@ retry:
       case CONFITEM_ISO18:
       case CONFITEM_ISO19: {
          int index=item-CONFITEM_ISO0;
+         int n;
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-         sprintf(config.hdf[index],"%s%s", DEFAULT_ROOT, cur_cmd);
+         /* Same pool as the HDF images (config.hdf[]), and now the same thing: isoN
+          * and hdfN are interchangeable, because whether a slot is a CD is decided by
+          * the .iso extension, not by which key listed it. Kept bounded like hdfN. */
+         n = snprintf(config.hdf[index], sizeof(config.hdf[index]), "%s%s", DEFAULT_ROOT, cur_cmd);
+         if (n < 0 || (size_t)n >= sizeof(config.hdf[index]))
+            printf("[CFG] iso%d: path too long (%d chars, room for %d), TRUNCATED: %s\n",
+                   index, n, (int)sizeof(config.hdf[index]) - 1, config.hdf[index]);
+         /*
+          * NOTE for the ISO/CD-ROM boot work (docs/iso-cdrom-pendiente.md): there WAS a
+          * real failure of this kind, and it belongs to the Kickstart boot-node chain,
+          * not to this code. From the 3.1 sources, dos/doslib.asm:
+          *
+          *     LEA.L   eb_MountList(A2),A0
+          *     MOVE.L  LH_HEAD(A0),A0
+          *     TST.L   LN_SUCC(A0) / TST.L bn_DeviceNode(A0)
+          *     BEQ.S   BootLink_Done    ; if the FIRST boot node has no DeviceNode,
+          *                              ; NOTHING gets linked
+          *
+          * and startup() returns NULL in silence for a node with no handler for its
+          * partition ("no se arranca NADA, en silencio"). So ONE node without a
+          * filesystem in that chain stops every node behind it -- the "AddBootNode
+          * stops accepting more nodes" that was measured. An ISO (a CD with no
+          * filesystem handler available at boot) is exactly such a node.
+          *
+          * It does not bite today because the drivers no longer create DosNodes/boot
+          * nodes for the images at boot (the PartitionLoop test is still disabled): the
+          * ADFs are mounted on demand, so there is no chain to break. Remember this
+          * BEFORE re-enabling boot-time node creation for CDs.
+          *
+          * Tested on hardware (2026-10-11): an HDF mounted behind an ISO works fine. */
          if(verbose) printf("[CFG] iso%d file %s\n", index, config.hdf[index]);
-         config.is_iso[index]=1; // the CD flag belongs to the image slot, not to a SCSI target
          break;
       }
       case CONFITEM_ADF_FILE0:
@@ -813,9 +1148,78 @@ retry:
       case CONFITEM_ADF_FILE18:
       case CONFITEM_ADF_FILE19: {
          int index=item-CONFITEM_ADF_FILE0;
+         int n;
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-         sprintf(config.adf[index],"%s%s", DEFAULT_ROOT, cur_cmd);
+         /* Bounded: with sprintf, a path longer than the array was written
+          * OVER the next entry (config.adf[] is contiguous). Truncate and say
+          * so, instead of corrupting the list silently. The snprintf return is
+          * what reports the truncation: comparing lengths afterwards left the
+          * value unused and -Wformat-truncation fired. */
+         n = snprintf(config.adf[index], sizeof(config.adf[index]), "%s%s", DEFAULT_ROOT, cur_cmd);
+         if (n < 0 || (size_t)n >= sizeof(config.adf[index]))
+            printf("[CFG] adf_file%d: path too long (%d chars, room for %d), TRUNCATED: %s\n",
+                   index, n, (int)sizeof(config.adf[index]) - 1, config.adf[index]);
+         if (adf_file_dir_used)
+            printf("[CFG] adf_file%d: the cfg also uses adf_file (wildcard); this entry "
+                   "overwrites slot %d\n", index, index);
+         adf_fileN_used = 1;
          if(verbose) printf("[CFG] adf_file%d file %s\n", index, config.adf[index]);
+         break;
+      }
+      case CONFITEM_ADF_FILE_DIR: {
+         /* adf_file <spec>: a wildcard (a directory plus "*") lists that directory.
+          * It APPENDS, so a cfg that mixes it with adf_fileN lines works: the
+          * numbered entries claim their slot and the directory fills the rest. */
+         char spec[ADF_PATH_MAX + 32];
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(spec, sizeof(spec), "%s%s", DEFAULT_ROOT, cur_cmd);
+         if (adf_fileN_used)
+            printf("[CFG] adf_file %s: the cfg also uses adf_fileN; those entries keep "
+                   "their slot and this listing goes after them\n", spec);
+         adf_file_dir_used = 1;
+         img_expand_dir((char *)config.adf, ADF_MAX, ADF_PATH_MAX, spec, 0, ".adf", "adf_file");
+         break;
+      }
+      case CONFITEM_HDF_FILE_DIR: {
+         /* hdf_file <spec>: lists that directory into the shared HDD/CD pool.
+          * NO extension filter on purpose: people name their images .hdf, .hda,
+          * .hd0, ... so filtering by extension would leave them out. */
+         char spec[ADF_PATH_MAX + 32];
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(spec, sizeof(spec), "%s%s", DEFAULT_ROOT, cur_cmd);
+         img_expand_dir((char *)config.hdf, HDF_MAX, HDF_PATH_MAX, spec, 0, NULL, "hdf_file");
+         break;
+      }
+      case CONFITEM_ISO_FILE_DIR: {
+         /* iso_file <spec>: the same pool, only *.iso. The slots are NOT marked
+          * here: whether a slot is a CD is decided by the extension when the target
+          * is mapped, so an .iso declared with hdfN is a CD too. */
+         char spec[ADF_PATH_MAX + 32];
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(spec, sizeof(spec), "%s%s", DEFAULT_ROOT, cur_cmd);
+         img_expand_dir((char *)config.hdf, HDF_MAX, HDF_PATH_MAX, spec, 0, ".iso", "iso_file");
+         break;
+      }
+      case CONFITEM_KICKSTART_FILE_DIR: {
+         /* kickstart_file <spec>: lists that directory into kickstart1..31.
+          * NO extension filter on purpose: these files turn up as .rom, .bin, .kick,
+          * ... so filtering by extension would leave most of them out.
+          * It starts at slot 1 because slot 0 is RESERVED for the motherboard
+          * kickstart (0 means "use the internal one"), which has no path. */
+         char spec[ADF_PATH_MAX + 32];
+
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(spec, sizeof(spec), "%s%s", DEFAULT_ROOT, cur_cmd);
+         img_expand_dir((char *)config.kickstart_file, KICK_MAX, KICK_PATH_MAX, spec, 1, NULL, "kickstart_file");
+         break;
+      }
+      case CONFITEM_EXT_KICKSTART_FILE_DIR: {
+         /* ext_kickstart_file <spec>: the same, for ext_kickstart1..31. */
+         char spec[ADF_PATH_MAX + 32];
+
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(spec, sizeof(spec), "%s%s", DEFAULT_ROOT, cur_cmd);
+         img_expand_dir((char *)config.ext_kickstart_file, KICK_MAX, KICK_PATH_MAX, spec, 1, NULL, "ext_kickstart_file");
          break;
       }
 
@@ -872,40 +1276,92 @@ retry:
          if(verbose) printf("[CFG] WARNING!!! Kickstart file 0 is reserved to internal kickstart!!!.\n");
          break;
 
-#define CASE_CONFITEM_KICKSTART(x)  case CONFITEM_KICKSTART ## x:\
-         get_next_string(parse_line, cur_cmd, &str_pos, ' ');\
-         sprintf(config.kickstart ## x,"%s%s", DEFAULT_ROOT, cur_cmd);\
-         if(verbose) printf("[CFG] kickstart%d file %s\n", x, config.kickstart ## x);\
+      case CONFITEM_KICKSTART1:
+      case CONFITEM_KICKSTART2:
+      case CONFITEM_KICKSTART3:
+      case CONFITEM_KICKSTART4:
+      case CONFITEM_KICKSTART5:
+      case CONFITEM_KICKSTART6:
+      case CONFITEM_KICKSTART7:
+      case CONFITEM_KICKSTART8:
+      case CONFITEM_KICKSTART9:
+      case CONFITEM_KICKSTART10:
+      case CONFITEM_KICKSTART11:
+      case CONFITEM_KICKSTART12:
+      case CONFITEM_KICKSTART13:
+      case CONFITEM_KICKSTART14:
+      case CONFITEM_KICKSTART15:
+      case CONFITEM_KICKSTART16:
+      case CONFITEM_KICKSTART17:
+      case CONFITEM_KICKSTART18:
+      case CONFITEM_KICKSTART19:
+      case CONFITEM_KICKSTART20:
+      case CONFITEM_KICKSTART21:
+      case CONFITEM_KICKSTART22:
+      case CONFITEM_KICKSTART23:
+      case CONFITEM_KICKSTART24:
+      case CONFITEM_KICKSTART25:
+      case CONFITEM_KICKSTART26:
+      case CONFITEM_KICKSTART27:
+      case CONFITEM_KICKSTART28:
+      case CONFITEM_KICKSTART29:
+      case CONFITEM_KICKSTART30:
+      case CONFITEM_KICKSTART31:
+      {
+         /* One body for the whole range: the slot is the enum offset, exactly like
+          * the SCSI destinations. Slot 0 never gets here (it is handled above). */
+         int x=item-CONFITEM_KICKSTART0;
+
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(config.kickstart_file[x], KICK_PATH_MAX, "%s%s", DEFAULT_ROOT, cur_cmd);
+         if(verbose) printf("[CFG] kickstart%d file %s\n", x, config.kickstart_file[x]);
          break;
-      CASE_CONFITEM_KICKSTART(1)
-      CASE_CONFITEM_KICKSTART(2)
-      CASE_CONFITEM_KICKSTART(3)
-      CASE_CONFITEM_KICKSTART(4)
-      CASE_CONFITEM_KICKSTART(5)
-      CASE_CONFITEM_KICKSTART(6)
-      CASE_CONFITEM_KICKSTART(7)
-      CASE_CONFITEM_KICKSTART(8)
-      CASE_CONFITEM_KICKSTART(9)
+      }
 
       case CONFITEM_EXT_KICKSTART0:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
          if(verbose) printf("[CFG] WARNING!!! Extended Kickstart file 0 is reserved to internal extended kickstart!!!.\n");
          break;
 
-#define CASE_CONFITEM_EXT_KICKSTART(x)  case CONFITEM_EXT_KICKSTART ## x:\
-         get_next_string(parse_line, cur_cmd, &str_pos, ' ');\
-         sprintf(config.ext_kickstart ## x,"%s%s", DEFAULT_ROOT, cur_cmd);\
-         if(verbose) printf("[CFG] Extended kickstart%d file %s\n", x, config.ext_kickstart ## x);\
+      case CONFITEM_EXT_KICKSTART1:
+      case CONFITEM_EXT_KICKSTART2:
+      case CONFITEM_EXT_KICKSTART3:
+      case CONFITEM_EXT_KICKSTART4:
+      case CONFITEM_EXT_KICKSTART5:
+      case CONFITEM_EXT_KICKSTART6:
+      case CONFITEM_EXT_KICKSTART7:
+      case CONFITEM_EXT_KICKSTART8:
+      case CONFITEM_EXT_KICKSTART9:
+      case CONFITEM_EXT_KICKSTART10:
+      case CONFITEM_EXT_KICKSTART11:
+      case CONFITEM_EXT_KICKSTART12:
+      case CONFITEM_EXT_KICKSTART13:
+      case CONFITEM_EXT_KICKSTART14:
+      case CONFITEM_EXT_KICKSTART15:
+      case CONFITEM_EXT_KICKSTART16:
+      case CONFITEM_EXT_KICKSTART17:
+      case CONFITEM_EXT_KICKSTART18:
+      case CONFITEM_EXT_KICKSTART19:
+      case CONFITEM_EXT_KICKSTART20:
+      case CONFITEM_EXT_KICKSTART21:
+      case CONFITEM_EXT_KICKSTART22:
+      case CONFITEM_EXT_KICKSTART23:
+      case CONFITEM_EXT_KICKSTART24:
+      case CONFITEM_EXT_KICKSTART25:
+      case CONFITEM_EXT_KICKSTART26:
+      case CONFITEM_EXT_KICKSTART27:
+      case CONFITEM_EXT_KICKSTART28:
+      case CONFITEM_EXT_KICKSTART29:
+      case CONFITEM_EXT_KICKSTART30:
+      case CONFITEM_EXT_KICKSTART31:
+      {
+         int x=item-CONFITEM_EXT_KICKSTART0;
+
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         snprintf(config.ext_kickstart_file[x], KICK_PATH_MAX, "%s%s", DEFAULT_ROOT, cur_cmd);
+         if(verbose) printf("[CFG] Extended kickstart%d file %s\n", x, config.ext_kickstart_file[x]);
          break;
-      CASE_CONFITEM_EXT_KICKSTART(1)
-      CASE_CONFITEM_EXT_KICKSTART(2)
-      CASE_CONFITEM_EXT_KICKSTART(3)
-      CASE_CONFITEM_EXT_KICKSTART(4)
-      CASE_CONFITEM_EXT_KICKSTART(5)
-      CASE_CONFITEM_EXT_KICKSTART(6)
-      CASE_CONFITEM_EXT_KICKSTART(7)
-      CASE_CONFITEM_EXT_KICKSTART(8)
-      CASE_CONFITEM_EXT_KICKSTART(9)
+      }
 
       case CONFITEM_SOUND_LANGUAGE:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
@@ -970,6 +1426,13 @@ retry:
          if(verbose) printf("[CFG] Monitor Switch 0x%02X\n", config.monitor_switch);
          break;
 
+      case CONFITEM_ADF_MENU_KEY:
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         strncpy(config.adf_menu_key, cur_cmd, ADF_MENU_KEY_MAX-1);
+         config.adf_menu_key[ADF_MENU_KEY_MAX-1]=0;
+         if(verbose) printf("[CFG] ADF menu key \"%s\"\n", config.adf_menu_key);
+         break;
+
       case CONFITEM_TEST_RANGE0:
       case CONFITEM_TEST_RANGE1:
       case CONFITEM_TEST_RANGE2:
@@ -1000,7 +1463,7 @@ retry:
                strcpy(div_str,"MB");
                div=1024*1024;
             }
-            if(verbose) printf("[CFG] Test Range %d: start 0x%08lX, length %ld %s (\"%s\")\n",index,
+            if(verbose) printf("[CFG] Test Range %d: start 0x%" PRIX32 ", length %" PRId32 " %s (\"%s\")\n",index,
                   config.test_range[index].start,
                   config.test_range[index].length/div,div_str,
                   config.test_range[index].name);
@@ -1189,7 +1652,20 @@ retry:
                   break;
                case CONFITEM_KICKSTART:
                   get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-                  env_file_vars_temp[preset].kickstart=get_int_type(cur_cmd);
+                  /* New format: the NAME of a declared kickstart. Old format: the
+                   * slot number. Recognised by the root prefix, never by a digit.
+                   * A file that is gone falls back to the motherboard kickstart. */
+                  if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
+                  {
+                     int n=img_path_to_index((char *)config.kickstart_file,KICK_MAX,KICK_PATH_MAX,cur_cmd);
+
+                     env_file_vars_temp[preset].kickstart=(n<0)?0:n;
+                     if(n<0 && preset==preset_selected && verbose)
+                        printf("\e[31m[ENV] preset %d: kickstart \"%s\" is not declared any more -> motherboard kickstart\e[0m\n",
+                               preset, cur_cmd);
+                  }
+                  else
+                     env_file_vars_temp[preset].kickstart=get_int_type(cur_cmd);
                   if(preset==preset_selected)
                   {
                      if(env_file_vars_temp[preset].kickstart==0)
@@ -1204,7 +1680,17 @@ retry:
                   break;
                case CONFITEM_EXT_KICKSTART:
                   get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-                  env_file_vars_temp[preset].ext_kickstart=get_int_type(cur_cmd);
+                  if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
+                  {
+                     int n=img_path_to_index((char *)config.ext_kickstart_file,KICK_MAX,KICK_PATH_MAX,cur_cmd);
+
+                     env_file_vars_temp[preset].ext_kickstart=(n<0)?0:n;
+                     if(n<0 && preset==preset_selected && verbose)
+                        printf("\e[31m[ENV] preset %d: ext kickstart \"%s\" is not declared any more -> motherboard extended kickstart\e[0m\n",
+                               preset, cur_cmd);
+                  }
+                  else
+                     env_file_vars_temp[preset].ext_kickstart=get_int_type(cur_cmd);
                   if(preset==preset_selected)
                   {
                      if(env_file_vars_temp[preset].ext_kickstart==0)
@@ -1238,14 +1724,25 @@ retry:
                case CONFITEM_SCSI6: {
                   int index=item-CONFITEM_SCSI0;
                   get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-                  int num=get_int_type(cur_cmd);
-                  if(num>=-1 && num<=19)
+                  int num;
+                  /* New format: the PATH. Old format: a plain index. A path is
+                   * recognised by the root prefix, not by its first character. */
+                  if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
+                  {
+                     num=img_path_to_index((char *)config.hdf,HDF_MAX,HDF_PATH_MAX,cur_cmd);
+                     if(num<0 && verbose)
+                        printf("\e[31m[ENV] preset %d: scsi%d \"%s\" is not in the list any more -> left empty\e[0m\n",
+                               preset,index,cur_cmd);
+                  }
+                  else
+                     num=get_int_type(cur_cmd);
+                  if(num>=-1 && num<=HDF_MAX-1)
                      env_file_vars_temp[preset].scsi_num[index]=num;
                   else
                      if(verbose) printf("\e[31m\e[103mERROR SCSI%d assigned to %d\e[0m\n", index,num);
                   if(preset==preset_selected)
                   {
-                     if(num>=0 && num<=19)
+                     if(num>=0 && num<=HDF_MAX-1)
                         if(verbose) printf("\e[30m\e[103m[ENV] SCSI%d assigned to %s.\e[0m\n", index,config.hdf[env_file_vars_temp[preset].scsi_num[index]]);
                   }
                   break;
@@ -1260,14 +1757,25 @@ retry:
                case CONFITEM_ADF7: {
                   int index=item-CONFITEM_ADF0;
                   get_next_string(parse_line, cur_cmd, &str_pos, ' ');
-                  int num=get_int_type(cur_cmd);
-                  if(num>=-1 && num<=19)
+                  int num;
+                  /* Same as the SCSI case above: path in the new format, plain
+                   * index in the old one. */
+                  if(strncmp(cur_cmd,DEFAULT_ROOT,strlen(DEFAULT_ROOT))==0)
+                  {
+                     num=img_path_to_index((char *)config.adf,ADF_MAX,ADF_PATH_MAX,cur_cmd);
+                     if(num<0 && verbose)
+                        printf("\e[31m[ENV] preset %d: adf%d \"%s\" is not in the list any more -> left empty\e[0m\n",
+                               preset,index,cur_cmd);
+                  }
+                  else
+                     num=get_int_type(cur_cmd);
+                  if(num>=-1 && num<=ADF_MAX-1)
                      env_file_vars_temp[preset].adf_num[index]=num;
                   else
                      if(verbose) printf("\e[31m\e[103mERROR ADF%d assigned to %d\e[0m\n", index,num);
                   if(preset==preset_selected)
                   {
-                     if(num>=0 && num<=19)
+                     if(num>=0 && num<=ADF_MAX-1)
                         if(verbose) printf("\e[30m\e[103m[ENV] ADF%d assigned to %s.\e[0m\n", index,config.adf[env_file_vars_temp[preset].adf_num[index]]);
                   }
                   break;
@@ -1462,7 +1970,31 @@ retry:
       if(ret==FR_OK)
       {
          env_file->preset_name[49]=0; // 50 max length
+         /* Clamp enum-valued fields before they are used as array indices below
+          * (resolution_names / arm_frequency_names). A value out of range (e.g.
+          * garbage read back for the default preset) would index past the array
+          * and crash the ARM, which leaves the Amiga hanging (guru). */
+         if (env_file->bootscreen_resolution < 0 ||
+             env_file->bootscreen_resolution >= RES_NUM)
+             env_file->bootscreen_resolution = RES_800x600;
+         if (env_file->arm_frequency < 0 ||
+             env_file->arm_frequency >= FREQ_NUM)
+             env_file->arm_frequency = FREQ_667;
+         if (env_file->doubled_cursor < 0 || env_file->doubled_cursor > 1)
+             env_file->doubled_cursor = 0;
          f_printf(&fil,"#preset_name \"%s\"\n",env_file->preset_name);
+
+         /* INFO goes FIRST (it is the first tab of ZTop) and with its own
+          * header, like BOOT. Before, bootscreen_resolution hung off the BOOT
+          * block and doubled_cursor/monitor_switch/arm_frequency off the end of MISC. */
+         f_printf(&fil,"#############\n");
+         f_printf(&fil,"# INFO options\n");
+         f_printf(&fil,"#############\n");
+         f_printf(&fil,"bootscreen_resolution %s\n",resolution_names[env_file->bootscreen_resolution]);
+         f_printf(&fil,"doubled_cursor %s\n",yesno_names[env_file->doubled_cursor]);
+         f_printf(&fil,"monitor_switch %d\n",env_file->monitor_switch);
+         f_printf(&fil,"arm_frequency %s\n",arm_frequency_names[env_file->arm_frequency]);
+         f_printf(&fil,"\n");
 
          f_printf(&fil,"#############\n");
          f_printf(&fil,"#BOOT options\n");
@@ -1475,22 +2007,53 @@ retry:
          f_printf(&fil,"mount_sd_0x76 %s\n",yesno_names[env_file->mount_sd_0x76]);
          f_printf(&fil,"mount_sd_root %s\n",yesno_names[env_file->mount_sd_root]);
          f_printf(&fil,"cpufreq %d\n",env_file->cpufreq);
-         f_printf(&fil,"kickstart %d\n",env_file->kickstart);
-         f_printf(&fil,"ext_kickstart %d\n",env_file->ext_kickstart);
+         /* Write the NAME, not the slot: the slot shifts as soon as a file is added
+          * or removed from the listing. Slot 0 is the motherboard kickstart and has
+          * no name, so it keeps the number. */
+         {
+            int n=env_file->kickstart;
+
+            if(n>0 && n<KICK_MAX && config.kickstart_file[n][0]!=0)
+               f_printf(&fil,"kickstart %s\n",config.kickstart_file[n]);
+            else
+               f_printf(&fil,"kickstart %d\n",n);
+         }
+         {
+            int n=env_file->ext_kickstart;
+
+            if(n>0 && n<KICK_MAX && config.ext_kickstart_file[n][0]!=0)
+               f_printf(&fil,"ext_kickstart %s\n",config.ext_kickstart_file[n]);
+            else
+               f_printf(&fil,"ext_kickstart %d\n",n);
+         }
          f_printf(&fil,"enable_test %s\n",yesno_names[env_file->enable_test]);
-         f_printf(&fil,"bootscreen_resolution %s\n",resolution_names[env_file->bootscreen_resolution]);
 
          f_printf(&fil,"#############\n");
          f_printf(&fil,"#SCSI options\n");
          f_printf(&fil,"#############\n");
          for(int i=0;i<7;i++)
-            f_printf(&fil,"scsi%d %d\n",i,env_file->scsi_num[i]);
+         {
+            /* Write the PATH, not the index: an index shifts as soon as a file is
+             * added or removed. Fall back to the number when there is nothing
+             * valid to name (-1 = disabled). */
+            int n=env_file->scsi_num[i];
+            if(n>=0 && n<HDF_MAX && config.hdf[n][0]!=0)
+               f_printf(&fil,"scsi%d %s\n",i,config.hdf[n]);
+            else
+               f_printf(&fil,"scsi%d %d\n",i,n);
+         }
 
          f_printf(&fil,"#############\n");
          f_printf(&fil,"# ADF options\n");
          f_printf(&fil,"#############\n");
          for(int i=0;i<8;i++)
-            f_printf(&fil,"adf%d %d\n",i,env_file->adf_num[i]);
+         {
+            int n=env_file->adf_num[i];
+            if(n>=0 && n<ADF_MAX && config.adf[n][0]!=0)
+               f_printf(&fil,"adf%d %s\n",i,config.adf[n]);
+            else
+               f_printf(&fil,"adf%d %d\n",i,n);
+         }
 
          f_printf(&fil,"#############\n");
          f_printf(&fil,"#MISC options\n");
@@ -1500,9 +2063,6 @@ retry:
                env_file->mac_address[3],env_file->mac_address[4],env_file->mac_address[5]);
          f_printf(&fil,"bp_ton %f\n",env_file->bp_ton);
          f_printf(&fil,"bp_toff %f\n",env_file->bp_toff);
-         f_printf(&fil,"doubled_cursor %s\n",yesno_names[env_file->doubled_cursor]);
-         f_printf(&fil,"monitor_switch %d\n",env_file->monitor_switch);
-         f_printf(&fil,"arm_frequency %s\n",arm_frequency_names[env_file->arm_frequency]);
 
          f_printf(&fil,"\n"); // we really need this at the end of file...
          f_close(&fil);
@@ -1520,181 +2080,34 @@ retry:
    usleep(10000);
    return(1);
 }
-int write_env_files_boot(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-//   env_file->boot_mode=config.boot_mode;
-//   env_file->scsiboot=config.scsiboot;
-//   env_file->autoconfig_ram=config.autoconfig_ram;
-//   env_file->autoconfig_rtg=config.autoconfig_rtg;
-//   env_file->enable_test=config.enable_test;
-//   env_file->cpu_ram=config.cpu_ram;
-//   env_file->mount_sd_0x76=config.mount_sd_0x76;
-//   env_file->mount_sd_root=config.mount_sd_root;
-//   env_file->cpufreq=config.cpufreq;
-//   env_file->kickstart=config.kickstart;
-//   env_file->ext_kickstart=config.ext_kickstart;
-   env_file->bootscreen_resolution=config.bootscreen_resolution;
-   env_file->doubled_cursor=config.doubled_cursor;
-   for(int i=0;i<7;i++)
-      env_file->scsi_num[i]=config.scsi_num[i];
-   for(int i=0;i<8;i++)
-      env_file->adf_num[i]=config.adf_num[i];
-   for(int i=0;i<6;i++)
-      env_file->mac_address[i]=config.mac_address[i];
-   env_file->bp_ton=config.bp_ton;
-   env_file->bp_toff=config.bp_toff;
-   env_file->monitor_switch=config.monitor_switch;
-   env_file->arm_frequency=config.arm_frequency;
+/* ---------------------------------------------------------------------------
+ * Per-tab persistence.
+ *
+ * PHILOSOPHY (the ARM's, which is the reference):
+ *   env_file_vars_temp[preset] is the preset DRAFT: what you are editing.
+ *   When Apply X is pressed, ONLY what that tab put into the draft is
+ *   persisted, leaving the rest as it was.
+ *
+ * The per-tab filtering is NOT done here: it is done by WHOEVER FILLS THE DRAFT.
+ *   - The Amiga (ZTop.c) writes only the registers of its group
+ *     (ztop_cfg_emit_group(ZT_GRP_X)); the firmware stores them in the draft.
+ *   - The ARM calls load_config_from_ztop(), which fills the whole draft from
+ *     its UI (so the ARM persists the whole state: its own behaviour).
+ * Therefore these functions only WRITE the draft they are given.
+ *
+ * WARNING: before, there was a table here that copied config -> env_file. It was WRONG:
+ * it overwrote with the LIVE config (old values) the new values that the Amiga
+ * had just left in the draft, so the changes were never saved.
+ * ------------------------------------------------------------------------- */
+/* Each Apply X persists the preset it is given. The choice of what has
+ * been updated was made by whoever filled the draft (see above). */
+int write_env_files_boot(ENV_FILE_VARS *env_file)      { return write_env_files(env_file); }
+int write_env_files_scsi(ENV_FILE_VARS *env_file)      { return write_env_files(env_file); }
+int write_env_files_adf(ENV_FILE_VARS *env_file)       { return write_env_files(env_file); }
+int write_env_files_bootscres(ENV_FILE_VARS *env_file) { return write_env_files(env_file); }
+int write_env_files_misc(ENV_FILE_VARS *env_file)      { return write_env_files(env_file); }
+int write_env_files_preset(ENV_FILE_VARS *env_file)    { return write_env_files(env_file); }
 
-   return(write_env_files(env_file));
-}
-int write_env_files_scsi(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-   env_file->boot_mode=config.boot_mode;
-   env_file->scsiboot=config.scsiboot;
-   env_file->autoconfig_ram=config.autoconfig_ram;
-   env_file->autoconfig_rtg=config.autoconfig_rtg;
-   env_file->enable_test=config.enable_test;
-   env_file->cpu_ram=config.cpu_ram;
-   env_file->mount_sd_0x76=config.mount_sd_0x76;
-   env_file->mount_sd_root=config.mount_sd_root;
-   env_file->cpufreq=config.cpufreq;
-   env_file->kickstart=config.kickstart;
-   env_file->ext_kickstart=config.ext_kickstart;
-   env_file->bootscreen_resolution=config.bootscreen_resolution;
-   env_file->doubled_cursor=config.doubled_cursor;
-//   for(int i=0;i<7;i++)
-//      env_file->scsi_num[i]=config.scsi_num[i];
-   for(int i=0;i<8;i++)
-      env_file->adf_num[i]=config.adf_num[i];
-   for(int i=0;i<6;i++)
-      env_file->mac_address[i]=config.mac_address[i];
-   env_file->bp_ton=config.bp_ton;
-   env_file->bp_toff=config.bp_toff;
-   env_file->monitor_switch=config.monitor_switch;
-   env_file->arm_frequency=config.arm_frequency;
-
-   return(write_env_files(env_file));
-}
-int write_env_files_adf(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-   env_file->boot_mode=config.boot_mode;
-   env_file->scsiboot=config.scsiboot;
-   env_file->autoconfig_ram=config.autoconfig_ram;
-   env_file->autoconfig_rtg=config.autoconfig_rtg;
-   env_file->enable_test=config.enable_test;
-   env_file->cpu_ram=config.cpu_ram;
-   env_file->mount_sd_0x76=config.mount_sd_0x76;
-   env_file->mount_sd_root=config.mount_sd_root;
-   env_file->cpufreq=config.cpufreq;
-   env_file->kickstart=config.kickstart;
-   env_file->ext_kickstart=config.ext_kickstart;
-   env_file->bootscreen_resolution=config.bootscreen_resolution;
-   env_file->doubled_cursor=config.doubled_cursor;
-   for(int i=0;i<7;i++)
-      env_file->scsi_num[i]=config.scsi_num[i];
-//   for(int i=0;i<8;i++)
-//      env_file->adf_num[i]=config.adf_num[i];
-   for(int i=0;i<6;i++)
-      env_file->mac_address[i]=config.mac_address[i];
-   env_file->bp_ton=config.bp_ton;
-   env_file->bp_toff=config.bp_toff;
-   env_file->monitor_switch=config.monitor_switch;
-   env_file->arm_frequency=config.arm_frequency;
-
-   return(write_env_files(env_file));
-}
-int write_env_files_bootscres(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-   env_file->boot_mode=config.boot_mode;
-   env_file->scsiboot=config.scsiboot;
-   env_file->autoconfig_ram=config.autoconfig_ram;
-   env_file->autoconfig_rtg=config.autoconfig_rtg;
-   env_file->enable_test=config.enable_test;
-   env_file->cpu_ram=config.cpu_ram;
-   env_file->mount_sd_0x76=config.mount_sd_0x76;
-   env_file->mount_sd_root=config.mount_sd_root;
-   env_file->cpufreq=config.cpufreq;
-   env_file->kickstart=config.kickstart;
-   env_file->ext_kickstart=config.ext_kickstart;
-//   env_file->bootscreen_resolution=config.bootscreen_resolution;
-//   env_file->doubled_cursor=config.doubled_cursor;
-//   env_file->monitor_switch=config.monitor_switch;
-//   env_file->arm_frequency=config.arm_frequency;
-
-   for(int i=0;i<7;i++)
-      env_file->scsi_num[i]=config.scsi_num[i];
-   for(int i=0;i<8;i++)
-      env_file->adf_num[i]=config.adf_num[i];
-   for(int i=0;i<6;i++)
-      env_file->mac_address[i]=config.mac_address[i];
-   env_file->bp_ton=config.bp_ton;
-   env_file->bp_toff=config.bp_toff;
-
-   return(write_env_files(env_file));
-}
-int write_env_files_misc(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-   env_file->boot_mode=config.boot_mode;
-   env_file->scsiboot=config.scsiboot;
-   env_file->autoconfig_ram=config.autoconfig_ram;
-   env_file->autoconfig_rtg=config.autoconfig_rtg;
-   env_file->enable_test=config.enable_test;
-   env_file->cpu_ram=config.cpu_ram;
-   env_file->mount_sd_0x76=config.mount_sd_0x76;
-   env_file->mount_sd_root=config.mount_sd_root;
-   env_file->cpufreq=config.cpufreq;
-   env_file->kickstart=config.kickstart;
-   env_file->ext_kickstart=config.ext_kickstart;
-   env_file->bootscreen_resolution=config.bootscreen_resolution;
-   env_file->doubled_cursor=config.doubled_cursor;
-   env_file->monitor_switch=config.monitor_switch;
-   env_file->arm_frequency=config.arm_frequency;
-   for(int i=0;i<7;i++)
-      env_file->scsi_num[i]=config.scsi_num[i];
-   for(int i=0;i<8;i++)
-      env_file->adf_num[i]=config.adf_num[i];
-//   for(int i=0;i<6;i++)
-//      env_file->mac_address[i]=config.mac_address[i];
-//   env_file->bp_ton=config.bp_ton;
-//   env_file->bp_toff=config.bp_toff;
-
-   return(write_env_files(env_file));
-}
-int write_env_files_preset(ENV_FILE_VARS *env_file)
-{
-//   env_file->preset_name;
-   env_file->boot_mode=config.boot_mode;
-   env_file->scsiboot=config.scsiboot;
-   env_file->autoconfig_ram=config.autoconfig_ram;
-   env_file->autoconfig_rtg=config.autoconfig_rtg;
-   env_file->enable_test=config.enable_test;
-   env_file->cpu_ram=config.cpu_ram;
-   env_file->mount_sd_0x76=config.mount_sd_0x76;
-   env_file->mount_sd_root=config.mount_sd_root;
-   env_file->cpufreq=config.cpufreq;
-   env_file->kickstart=config.kickstart;
-   env_file->ext_kickstart=config.ext_kickstart;
-   env_file->bootscreen_resolution=config.bootscreen_resolution;
-   env_file->doubled_cursor=config.doubled_cursor;
-   for(int i=0;i<7;i++)
-      env_file->scsi_num[i]=config.scsi_num[i];
-   for(int i=0;i<8;i++)
-      env_file->adf_num[i]=config.adf_num[i];
-   for(int i=0;i<6;i++)
-      env_file->mac_address[i]=config.mac_address[i];
-   env_file->bp_ton=config.bp_ton;
-   env_file->bp_toff=config.bp_toff;
-   env_file->monitor_switch=config.monitor_switch;
-   env_file->arm_frequency=config.arm_frequency;
-
-   return(write_env_files(env_file));
-}
 int remove_preset_file(void)
 {
    static FIL fil;

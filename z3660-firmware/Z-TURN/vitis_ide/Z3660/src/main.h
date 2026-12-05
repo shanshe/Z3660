@@ -38,10 +38,10 @@
 #include "xaxivdma.h"
 #include "sii9022_init/sii9022_init.h"
 #include "xil_types.h"
-#include "rtg/zz_video_modes.h"
+#include "z3660_rtg_lib/zz_video_modes.h"
 
-#include "rtg/gfx.h"
-#include "video.h"
+//#include "z3660_rtg_lib/gfx.h"
+//#include "video.h"
 #include "ethernet.h"
 #include "interrupt.h"
 #include "adc.h"
@@ -55,9 +55,6 @@
 
 // comment out if you don't want to compile CPU emulators (Musashi and UAE)
 #define CPU_EMULATOR
-
-#define OP_PALETTE 3
-#define OP_PALETTE_HI 19
 
 #define PS_MIO_0      0 // MIO  0
 #define PS_MIO_4      4 // MIO  4
@@ -120,6 +117,48 @@ typedef struct {
    volatile uint32_t read_floppy_addr;    // 0xFFFF00B0
    volatile uint32_t read_floppy_data;    // 0xFFFF00B4
    volatile uint32_t read_floppy_type;    // 0xFFFF00B8
+   volatile uint32_t debug_scsi;          // 0xFFFF00BC: Core1 trace of SCSI/floppy regs (console 'DSCSI')
+
+   /* --- CIA-A keyboard observed by the Core 1 memory bank (ADF menu) ---
+    * Core 1 COPIES the raw CIA byte here as it serves the guest; it does NOT
+    * handshake, so the emulation hot path is untouched. Core 0 polls kbd_seq
+    * and processes on change. kbd_seq is a MONOTONIC counter, not a flag: a
+    * one-shot flag can be lost if Core 0 reads it between Core 1's write and
+    * its own clear, while "!= last seen" on a counter survives skipped polls.
+    * Core 0 is the only decider, same as the 060 path will be (there the raw
+    * byte comes from an FPGA-readable register instead). */
+   volatile uint32_t kbd_seq;             // 0xFFFF00C0: monotonic counter (0 = no key yet)
+   volatile uint32_t kbd_raw;             // 0xFFFF00C4: last raw byte of $BFEC01 (CIA-A SDR = the keyboard)
+   volatile uint32_t kbd_reg;             // 0xFFFF00C8: last CIA register the guest touched ($BFEC01 SDR / $BFED01 ICR)
+
+   /* FIFO of key events, so a burst between two Core 0 polls is not collapsed.
+    * kbd_raw alone is a SINGLE value: if two bytes arrive before Core 0 looks
+    * (entirely possible: it polls once per main-loop turn, and a modifier press
+    * plus a key press can land in the same window), the first is LOST and the
+    * detector sees only the last. The measured symptom was a hotkey firing on
+    * the Amiga key alone and the trace showing an out-of-order sequence.
+    * Core 1 pushes (byte) and advances kbd_wr; Core 0 drains up to its own
+    * kbd_rd. Power of two so the wrap is a mask. */
+   volatile uint32_t kbd_wr;              // 0xFFFF00CC: producer index (Core 1)
+   volatile uint32_t kbd_rd;              // 0xFFFF00D0: consumer index (Core 0)
+   volatile uint32_t kbd_fifo[16];        // 0xFFFF00D4..0xFFFF0110: raw bytes, 16 deep
+   /* 'PHE': Core 0 asks Core 1 for the 68k exception histogram (one counter per vector).
+    * Written by the console, cleared by Core 1 when it has printed it, exactly like
+    * printhist_dataabort. Appended at the END on purpose: adding it anywhere else would shift
+    * every offset above it, and Core 0 and Core 1 must agree on the layout byte for byte. */
+   volatile uint32_t printhist_exception; // 0xFFFF0114
+   /* 'PHS': Core 0 asks for a few samples of the guest PC. Core 1 prints one per z3660_tasks()
+    * turn and decrements it, so the cost only exists while somebody is looking. */
+   volatile uint32_t sample_pc;           // 0xFFFF0118: samples still to print
+   /* Copy bookkeeping. Core 0 writes code and relocated pointers into guest RAM (the SCSI
+    * boot ROM image, the driver, the file systems); core 1 has to drop the lines and the
+    * compiled blocks it still holds for that memory, and the length is only known on the
+    * core-0 side, so it travels here. seq bumps once per copy so core 1 can tell a new one
+    * from one it already handled. Appended at the END like everything above it: both cores
+    * must agree on the layout byte for byte. */
+   volatile uint32_t scsi_copy_addr;      // 0xFFFF011C: DDR view of the last copy
+   volatile uint32_t scsi_copy_len;       // 0xFFFF0120: bytes, 0 = nothing to drop
+   volatile uint32_t scsi_copy_seq;       // 0xFFFF0124: bumps once per copy
 } SHARED;
 extern SHARED *shared;
 #define REG_BASE_ADDRESS XPAR_Z3660_0_BASEADDR
@@ -162,7 +201,26 @@ unsigned int READ_NBG_ARM(void);
 #define REG5 0x14
 #define REG6 0x18
 #define REG7 0x1C
-#define REG8 0x20
+#define REG8 0x20   // defined, but OUTSIDE the s01 AXI window: s01 is addressed with
+                    // only 5 bits, so its window is 32 bytes (8 registers) and all 8
+                    // are taken. Kept for reference -- there is no room for a REG8.
+
+/* The CIA-A snoop lives in the s00 space, NOT in s01, for the reason above: s00
+ * already indexes with [5:2] and 9..15 are free. Published by the FPGA, read back
+ * with read_reg_s00(). See the z3660-rtl-fpga skill. */
+#define SAXI_CIA_SDR 0x24   // raw D040 at the ack of a guest READ of $BFEC01 (CIA-A SDR = the key)
+#define SAXI_CIA_ICR 0x28   // raw D040 at the ack of a guest READ of $BFED01 (CIA-A ICR)
+/* Which byte lane carries the data depends on the address. Same rule as the firmware's
+ * own bus-master macro (mobotest.c): ps_read_byte(A) = (data>>((3-(A&3))*8))&0xFF.
+ * For $BFEC01/$BFED01 (A&3 == 1) that is bits [23:16] -- NOT [15:8]. The RTL hands over
+ * the raw word so a lane mistake costs a firmware rebuild, not a bitstream. */
+#define CIA_BYTE_FROM_WORD(W,A) (((W)>>((3-((A)&3))*8))&0xFF)
+#define CIA_A_SDR_ADDR 0x00BFEC01u
+#define CIA_A_ICR_ADDR 0x00BFED01u
+/* Diagnostics, same snoop. TEMPORARY: remove with the probe in key_trace_poll(). */
+#define SAXI_CIA_WAIT 0x2C  // clocks from the arm to the end of the cycle
+#define SAXI_CIA_ADDR 0x30  // A060 as the FPGA saw it at the arm
+#define SAXI_CIA_ARMS 0x34  // how many CIA accesses armed the snoop
 
 #define FPGA_RAM_EN                   (1L<< 0)  // SAXI REG0  0
 #define FPGA_RAM_BURST_READ_EN        (1L<< 1)  // SAXI REG0  1
@@ -184,6 +242,7 @@ unsigned int READ_NBG_ARM(void);
 #define FPGA_256MB_AUTOCONFIG_EN      (1L<<12)  // SAXI REG0 12
 #define FPGA_RTG_AUTOCONFIG_EN        (1L<<13)  // SAXI REG0 13
 #define FPGA_SCSI_AUTOCONFIG_EN       (1L<<14)  // SAXI REG0 14
+#define FPGA_RAM2_EN                  (1L<<15)  // SAXI REG0 15
 #define FPGA_ENABLE_CPUCLK_OUTPUT     (1L<<16)  // SAXI REG0 16
 #define FPGA_AUTOCONFIG_BOOT_EN       (1L<<27)  // SAXI REG0 27
 #define FPGA_BP                       (1L<<28)  // SAXI REG0 28
@@ -273,6 +332,11 @@ FRESULT f_clk_mount (FATFS* fs, const TCHAR* path, BYTE opt);
 FRESULT f_umount(const TCHAR* path);
 
 void xc3_usleep(unsigned int usec);
+
+/* printf that emits a whole line under the console lock (see outbyte() in debug_console.c), so
+   Core 1's UART lines can never land inside one of ours. Use it for anything that prints during
+   boot, when both cores are writing to the same port. */
+void z3660_printf(const char *format, ...);
 void set_cpu_freq_for_usleep(int cpufreq);
 
 #endif /* SRC_MAIN_H_ */

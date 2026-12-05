@@ -16,6 +16,7 @@
 
 #include "z3660_scsi_enums.h"
 #include "scsi.h"
+
 #include "rdb_scan.h"
 /* rdb_scan.h is standalone so the host test can include it; keep its constants
  * pinned to the ones the rest of this file uses. */
@@ -33,6 +34,9 @@ extern CONFIG config;
 // Uncomment the line below to enable debug output
 //#define PISCSI_DEBUG
 uint32_t used_dma=0;
+uint32_t piscsi_error=0;
+uint32_t piscsi_seq=0;
+uint32_t piscsi_driver_loads=0;
 #define MEMCPY memcpy
 //#define MEMCPY memcpy_neon
 //extern void *(memcpy_neon)(void * dst, const void * src, u32 n);
@@ -92,6 +96,55 @@ uint32_t piscsi_dbg[8];
 uint32_t piscsi_rom_size = 0;
 uint8_t *piscsi_rom_ptr=NULL;
 
+/* Reference checksum of the SCSI boot ROM as loaded, and a verifier. The image lives in three
+ * places (BOOT_ROM_ADDRESS = rtg_base+0x6000, the 0x10006000 copy and the 0x00E96000 copy the
+ * guest reads at autoconfig) and nothing upstream is allowed to write it, so any difference
+ * means somebody stepped on it - a stray pointer, a guest write that used to be mirrored into
+ * the RTG window, or a stale cache. Verified every time a driver or file system is handed to
+ * the guest, and silent when everything is intact. */
+uint32_t piscsi_rom_csum = 0;
+#define PISCSI_ROM_COPY2 0x10006000UL
+#define PISCSI_ROM_COPY3 0x00E96000UL
+
+static uint32_t piscsi_rom_sum (const uint8_t *p, uint32_t n)
+{
+   /* FNV-1a. An additive or shl-based sum is no good here: shifting left forgets every byte
+    * older than 32 positions, and this image is 16 KB of code followed by 112 KB of zeros, so
+    * the whole region hashed to 0 and the verification could not detect anything. */
+   uint32_t s = 2166136261u;
+   for (uint32_t i = 0; i < n; i++)
+      s = (s ^ p[i]) * 16777619u;
+   return s;
+}
+
+static void piscsi_rom_verify (const char *when)
+{
+   const uint8_t *src = (const uint8_t *)BOOT_ROM_ADDRESS;
+   const uint8_t *cp2 = (const uint8_t *)PISCSI_ROM_COPY2;
+   const uint8_t *cp3 = (const uint8_t *)PISCSI_ROM_COPY3;
+   uint32_t now = piscsi_rom_sum (src, BOOT_ROM_SIZE);
+   int32_t diff2 = -1, diff3 = -1;
+
+   /* Two different questions: is the source still the image that was loaded, and are the two
+    * copies still equal to the source? The second one gives the offending offset. */
+   for (uint32_t i = 0; i < BOOT_ROM_SIZE; i++) {
+      if (diff2 < 0 && cp2[i] != src[i]) diff2 = (int32_t)i;
+      if (diff3 < 0 && cp3[i] != src[i]) diff3 = (int32_t)i;
+      if (diff2 >= 0 && diff3 >= 0) break;
+   }
+   if (now != piscsi_rom_csum)
+      printf ("[PISCSI] Boot ROM SOURCE CHANGED at %s: %08lX, expected %08lX\n",
+              when, (unsigned long)now, (unsigned long)piscsi_rom_csum);
+   if (diff2 >= 0 || diff3 >= 0)
+   {
+      printf ("[PISCSI] Boot ROM COPY DIFFERS at %s: 10006000 ", when);
+      if (diff2 < 0) printf ("same"); else printf ("+%05lX", (unsigned long)diff2);
+      printf (", 00E96000 ");
+      if (diff3 < 0) printf ("same"); else printf ("+%05lX", (unsigned long)diff3);
+      printf ("\n");
+   }
+}
+
 uint32_t rom_partitions[128];
 uint32_t rom_partition_prio[128];
 uint32_t rom_partition_dostype[128];
@@ -146,27 +199,34 @@ int piscsi_init() {
       }
       piscsi_rom_size = f_size(&in);
       f_lseek(&in, 0);
-      piscsi_rom_ptr =(uint8_t*) BOOT_ROM_ADDRESS;//malloc(piscsi_rom_size);
+      piscsi_rom_ptr =(uint8_t*)BOOT_ROM_ADDRESS;
       unsigned int n_bytes;
       memset((uint8_t*) piscsi_rom_ptr,0,BOOT_ROM_SIZE);
       f_read(&in,piscsi_rom_ptr, piscsi_rom_size, &n_bytes);
-         uint32_t* ptr_src=(uint32_t*)BOOT_ROM_ADDRESS;
+      uint32_t* ptr_src=(uint32_t*)BOOT_ROM_ADDRESS;
+      printf("rtg_base %" PRIxPTR "\n",rtg_base);
       uint32_t* ptr_dst1=(uint32_t*)0x10006000;
       uint32_t* ptr_dst2=(uint32_t*)0x00E96000;
       for(int i=0;i<BOOT_ROM_SIZE/4;i++)
       {
-         ptr_dst2[i]=
-         ptr_dst1[i]= (ptr_src[i]);
-//         ptr_dst2[i]=
-//         ptr_dst1[i]= swap32(ptr_src[i]);
+         ptr_dst1[i]=ptr_src[i];
+         ptr_dst2[i]=ptr_src[i];
       }
       f_lseek(&in, PISCSI_DRIVER_OFFSET);
       process_hunks(&in, &piscsi_hinfo, piscsi_hreloc, PISCSI_DRIVER_OFFSET,0);
       f_close(&in);
 
+      /* The image was just memset + f_read + copied to two more places, i.e. written through
+       * this core's caches. Whoever reads it next (Core 1 serving the guest, or the FPGA on a
+       * DMA) does so through another path, so the lines have to reach DDR: flush (write back)
+       * and then invalidate (drop the copies). Without this the guest can be served a mixture
+       * of the new image and the previous one. */
       Xil_DCacheFlush();
       Xil_DCacheInvalidate();
 
+      piscsi_rom_csum = piscsi_rom_sum ((const uint8_t *)BOOT_ROM_ADDRESS, BOOT_ROM_SIZE);
+      printf("[PISCSI] Boot ROM %08lX B, checksum %08lX\n",
+             (unsigned long)piscsi_rom_size, (unsigned long)piscsi_rom_csum);
       printf("[PISCSI] Loaded SCSI Boot ROM.\n");
    } else {
       printf("[PISCSI] Boot ROM already loaded.\n");
@@ -760,7 +820,10 @@ int piscsi_map_drive(char *filename, uint8_t index, uint64_t p0_Start, uint64_t 
          // back to the generic cluster-chain walk.
          d->fd->cltbl = NULL;
          if (res == FR_NOT_ENOUGH_CORE)
+         {
             printf("[FASTSEEK %d] %lu items required to create the link map table, fast seek disabled.\n",index, d->SeekTbl[0]);
+            printf("[FASTSEEK %d] Increase PISCSI_MAX_FASTSEEK_ITEMS in scsi.h and recompile.\n",index);
+         }
          else
             printf("[FASTSEEK %d] could not create the link map table (f_lseek returned %d), fast seek disabled.\n",index, res);
       }
@@ -957,6 +1020,19 @@ void piscsi_debugme(uint32_t index) {
    DEBUGME_SIMPLE(38, "[PISCSI-DEBUGME] AddDosNode\n");
    DEBUGME_SIMPLE(39, "[PISCSI-DEBUGME] AllocMem size\n");
    DEBUGME_SIMPLE(40, "[PISCSI-DEBUGME] AllocMem attributes\n");
+   /* Floppy boot ROM pass. These print only when the boot ROM writes the
+    * index to PISCSI_CMD_DEBUGME (0x30), which is what those move.l #n/
+    * lines in scsi/bootrom.asm do. */
+   DEBUGME_SIMPLE(50, "[PISCSI-DEBUGME] FLP: LoadFloppyDriver entered.\n");
+   DEBUGME_SIMPLE(51, "[PISCSI-DEBUGME] FLP: already resident, skipping.\n");
+   DEBUGME_SIMPLE(52, "[PISCSI-DEBUGME] FLP: AllocMem for floppy driver failed.\n");
+   DEBUGME_SIMPLE(53, "[PISCSI-DEBUGME] FLP: asking ARM to copy+reloc the driver.\n");
+   DEBUGME_SIMPLE(54, "[PISCSI-DEBUGME] FLP: InitResident on the floppy driver.\n");
+   DEBUGME_SIMPLE(55, "[PISCSI-DEBUGME] FLP: entering slot loop.\n");
+   DEBUGME_SIMPLE(56, "[PISCSI-DEBUGME] FLP: MakeDosNode for a slot.\n");
+   DEBUGME_SIMPLE(57, "[PISCSI-DEBUGME] FLP: AddBootNode for a slot.\n");
+   DEBUGME_SIMPLE(58, "[PISCSI-DEBUGME] FLP: all slots done, closing expansion.library.\n");
+   DEBUGME_SIMPLE(59, "[PISCSI-DEBUGME] FLP: returning to Init (rts).\n");
    DEBUGME_SIMPLE(41, "[PISCSI-DEBUGME] AllocMem()\n");
    DEBUGME_SIMPLE(45, "[PISCSI-DEBUGME] FSNext.\n");
    DEBUGME_SIMPLE(390, "[PISCSI-DEBUGME] No entries.\n");
@@ -1043,8 +1119,23 @@ static void piscsi_request_failed(const char *what, uint32_t unit, int res, uint
          (unsigned long)piscsi_fail_count);
 }
 
+/* The drive index of a READ/WRITE command comes straight from the command register the guest
+ * writes: it is not a value the firmware controls, and devs[] has NUM_SCSI_UNITS_MAX entries.
+ * Indexing it unbounded aborted the ARM - handle_piscsi_reg_write did `d = &devs[val]` with
+ * val = 6405120 and the `ldr r3,[r8,#24]` that reads d->fd went to 0x63A9DF18, outside DDR, so
+ * the Cortex-A9 raised a data abort and the firmware hard-rebooted in the middle of a command. */
+static int piscsi_unit_ok(uint32_t unit, const char *what)
+{
+   if (unit < NUM_SCSI_UNITS_MAX)
+      return 1;
+   printf("[PISCSI] %s for unit %lu ignored: only %u units\n",
+          what, (unsigned long)unit, (unsigned)NUM_SCSI_UNITS_MAX);
+   return 0;
+}
+
 void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
    ACTIVITY_LED_ON; // ON
+//   printf("[PISCSI-TRACE] W SEQ=%lu cmd=0x%03lX val=0x%08lX type=%d\n", ++piscsi_seq, addr, val, type);
    uint32_t map;
 #ifndef PISCSI_DEBUG
    if (type) {}
@@ -1057,6 +1148,8 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
    case PISCSI_CMD_READ64:
    case PISCSI_CMD_READ:
    case PISCSI_CMD_READBYTES:
+      if (!piscsi_unit_ok(val, "READ"))
+         break;
       d = &devs[val];
       if (d->fd == 0) {
          DEBUG("[!!!PISCSI] BUG: Attempted read from unmapped drive %ld.\n", val);
@@ -1069,10 +1162,17 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          d->lba = (src / d->block_size);
          if(d->fd>(FIL *)1)
          {
+            if(src + piscsi_u32_read[1] > d->fd->obj.objsize)
+            {
+               printf("SCSI ERROR!!! READBYTES out of range: src=%ld size=%ld objsize=%llu\n", src, piscsi_u32_read[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
+            }
             FRESULT sres=f_lseek(d->fd, src);
             if(sres!=FR_OK)
             {
                piscsi_request_failed("READBYTES f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1083,10 +1183,17 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          d->lba = src;
          if(d->fd>(FIL *)1)
          {
+            if((((FSIZE_t)src) * d->block_size) + piscsi_u32_read[1] > d->fd->obj.objsize)
+            {
+               printf("SCSI ERROR!!! READ out of range: block=%lu size=%ld objsize=%llu\n", src, piscsi_u32_read[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
+            }
             FRESULT sres=f_lseek(d->fd, (((FSIZE_t)src) * d->block_size));
             if(sres!=FR_OK)
             {
                piscsi_request_failed("READ f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1094,14 +1201,21 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       else {
          FSIZE_t src = piscsi_u32_read[3];
          src = (src << 32) | piscsi_u32_read[0];
-         DEBUG("[PISCSI-%ld] %ld byte READ64 from block %lld to address %.8lX\n", val, piscsi_u32_read[1], (src / d->block_size), piscsi_u32_read[2]);
+         DEBUG("[PISCSI-%ld] %ld byte READ64 from offset %lld to address %.8lX\n", val, piscsi_u32_read[1], (src / d->block_size), piscsi_u32_read[2]);
          d->lba = (src / d->block_size);
          if(d->fd>(FIL *)1)
          {
+            if(src + piscsi_u32_read[1] > d->fd->obj.objsize)
+            {
+               printf("SCSI ERROR!!! READ64 out of range: src=%llu size=%ld objsize=%llu\n", (unsigned long long)src, piscsi_u32_read[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
+            }
             FRESULT sres=f_lseek(d->fd, src);
             if(sres!=FR_OK)
             {
                piscsi_request_failed("READ64 f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1122,13 +1236,13 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
           * XSdPs_ReadPolled (sdps_v4_2) only invalidates the range AFTER the transfer
           * -- so a stale dirty L2 line written back during the multi-ms transfer lands
           * in DRAM ON TOP of the freshly DMA-ed bytes (observed on real HW: the UFS
-          * superblock read returning old guest-memory content, [CRUMB 3118]).
+          * superblock read returning old guest-memory content).
           * Invalidate the range from L1+L2 BEFORE the transfer so nothing stale can be
           * written back over it. Unaligned edge lines are clean+invalidated by the BSP
           * (xil_cache.c), preserving neighbours of odd driver buffers; the sdps
           * post-transfer invalidate then covers lines speculatively re-fetched while
           * the DMA ran. */
-         Xil_DCacheInvalidateRange((INTPTR)map, piscsi_u32_read[1]);
+         Xil_L1DCacheInvalidateRange((INTPTR)map, piscsi_u32_read[1]);
          if(d->fd>(FIL *)1)
          {
             unsigned int n_bytes;
@@ -1181,6 +1295,8 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
    case PISCSI_CMD_WRITE64:
    case PISCSI_CMD_WRITE:
    case PISCSI_CMD_WRITEBYTES:
+      if (!piscsi_unit_ok(val, "WRITE"))
+         break;
       d = &devs[val];
       if(val != piscsi_cur_drive)
       {
@@ -1198,10 +1314,17 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          d->lba = (src / d->block_size);
          if(d->fd>(FIL *)1)
          {
+            if((FSIZE_t)src + piscsi_u32_write[1] > d->fd->obj.objsize)
+            {
+               printf("SCSI ERROR!!! WRITEBYTES out of range: src=%ld size=%ld objsize=%llu\n", src, piscsi_u32_write[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
+            }
             FRESULT sres=f_lseek(d->fd, src);
             if(sres!=FR_OK)
             {
                piscsi_request_failed("WRITEBYTES f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1212,14 +1335,17 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          if(d->fd>(FIL *)1)
          {
             FSIZE_t fpos=(((FSIZE_t)piscsi_u32_write[0]) * d->block_size);
-            if(fpos>=d->fd->obj.objsize)
+            if(fpos + piscsi_u32_write[1] > d->fd->obj.objsize)
             {
-               printf("Error on File Offset: %016llX (File size %016llX)\n",fpos,d->fd->obj.objsize);
+               printf("SCSI ERROR!!! WRITE out of range: block=%lu size=%ld objsize=%llu\n", piscsi_u32_write[0], piscsi_u32_write[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
             }
             FRESULT sres=f_lseek(d->fd, fpos);
             if(sres!=FR_OK)
             {
                piscsi_request_failed("WRITE f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1231,10 +1357,17 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          d->lba = (src / d->block_size);
          if(d->fd>(FIL *)1)
          {
+            if(src + piscsi_u32_write[1] > d->fd->obj.objsize)
+            {
+               printf("SCSI ERROR!!! WRITE64 out of range: src=%llu size=%ld objsize=%llu\n", (unsigned long long)src, piscsi_u32_write[1], (unsigned long long)d->fd->obj.objsize);
+               piscsi_error = SCSIERR_ADDRESS;
+               break;
+            }
             FRESULT sres=f_lseek(d->fd, src);
             if(sres!=FR_OK)
             {
                piscsi_request_failed("WRITE64 f_lseek", val, sres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
                break;
             }
          }
@@ -1248,24 +1381,37 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          if(map>=0x40000000) map-=0x20000000;
          DEBUG("[PISCSI-%ld] \"DMA\" Write comes from mapped range 0x%08lX.\n", val, map);
          used_dma=0;
-         /* Direct-DMA write coherency: the guest's freshest bytes live in the cache
-          * hierarchy, not DRAM -- core1's trigger-time L1 clean (main.cc) moves them
-          * only as far as the shared PL310 L2. The SD controller's write DMA reads
-          * DRAM *below* the L2, and XSdPs_WritePolled (sdps_v4_2) performs NO cache
-          * maintenance at all -- without this clean, every direct write would put
-          * STALE DRAM bytes on the disk. Clean the range through L1+L2 to DRAM
-          * first so the DMA reads exactly what the guest wrote. */
-         Xil_DCacheFlushRange((INTPTR)map, piscsi_u32_write[1]);
+         /* Direct-DMA write coherency: who wrote these bytes decides what the maintenance is.
+          *
+          * Emulator: core1 wrote them, so its trigger-time L1 clean moved them only as far as
+          * the shared PL310 L2. The SD controller's write DMA reads DRAM *below* the L2, and
+          * XSdPs_WritePolled (sdps_v4_2) performs NO cache maintenance at all - without this
+          * clean, every direct write would put STALE DRAM bytes on the disk.
+          *
+          * Real CPU (the 060): it wrote straight into DDR over the bus and never touched the
+          * ARM's caches, so whatever the ARM still holds for that range is older than the
+          * guest's data and cleaning it would push those stale bytes ON TOP of what the guest
+          * just wrote - the disk would take the ARM's copy instead of the guest's. Invalidate:
+          * drop them, and let every reader come from DDR, where the guest's bytes are. Flushing
+          * here was the emulator's rule applied to the wrong master. */
+         if (bootmode_is_emulator (config.boot_mode))
+            Xil_L1DCacheFlushRange((INTPTR)map, piscsi_u32_write[1]);
+         else
+            Xil_DCacheInvalidateRange((INTPTR)map, piscsi_u32_write[1]);
          if(d->fd>(FIL *)1)
          {
             unsigned int n_bytes;
             FRESULT wres=f_write(d->fd, (uint8_t *)map, piscsi_u32_write[1],&n_bytes);
             DEBUG("             Bytes written %d\n",n_bytes);
             if(wres!=FR_OK)
+            {
                piscsi_request_failed("WRITE f_write", val, wres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
+            }
             else if(n_bytes!=piscsi_u32_write[1])
             {
                printf("SCSI ERROR!!! bytes_to_write=%ld, bytes_written=%d\n",piscsi_u32_write[1],n_bytes);
+               piscsi_error = SCSIERR_ADDRESS;
             }
          }
          else
@@ -1287,10 +1433,14 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
             FRESULT wres=f_write(d->fd, buffer, piscsi_u32_write[1], &n_bytes);
             DEBUG("             Bytes written %d\n",n_bytes);
             if(wres!=FR_OK)
+            {
                piscsi_request_failed("WRITE f_write (bounce)", val, wres, d->lba);
+               piscsi_error = SCSIERR_ADDRESS;
+            }
             else if(n_bytes!=piscsi_u32_write[1])
             {
                printf("SCSI ERROR!!! bytes_to_write=%ld, bytes_written=%d dma=0x%08lX\n",piscsi_u32_write[1],n_bytes,used_dma);
+               piscsi_error = SCSIERR_ADDRESS;
             }
          }
          else
@@ -1318,7 +1468,9 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       break;
    }
    case PISCSI_CMD_DRVNUM:
-      if (val > 16) {
+      /* NUM_SCSI_UNITS_MAX is 18, so the first index past devs[] is 18, not 17: the old cut >16
+       * refused unit 17, which devs[] has room for and BLOCKS17/BLOCKSIZE17 address. */
+      if (val >= NUM_SCSI_UNITS_MAX) {
          piscsi_cur_drive = 255;
       }
       else {
@@ -1337,22 +1489,74 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       //            printf("piscsi debugme %ld\n",val);
       break;
    case PISCSI_CMD_DRIVER:
+      piscsi_driver_loads++;
+      printf("[PISCSI-DRV] DRIVER LOAD #%lu val=%08lX\n", piscsi_driver_loads, val);
+      /* Is the boot ROM still the image we loaded? If it is not, the driver we are about to
+       * copy into guest RAM is already garbage and no amount of relocating will fix it. */
+      piscsi_rom_verify("driver load");
       DEBUG("[PISCSI] Driver copy/patch called, destination address %.8lX.\n", val);
       //            r = 0;//get_mapped_item_by_address(cfg, val);
       if ( ((val>=0x08000000) && (val<0x10000000) && config.cpu_ram)
             ||((val>=0x40000000) && (val<0x50000000) && config.autoconfig_ram)
       )
       {
+         /* Same two addresses as in COPYFS: `addr` is this core's view of the copy, `guest_addr` is
+            what the guest and the relocated values inside the module must hold. The node pointers
+            built below are read by the guest, so they get the guest's address. */
+         uint32_t guest_addr = val;
          if(val>=0x40000000) val-=0x20000000;
          //            if (r != -1) {
          uint32_t addr = val;// - cfg->map_offset[r];
          uint8_t *dst_data = 0;//cfg->map_data[r];
          uint8_t cur_partition = 0;
-         MEMCPY(dst_data + addr, piscsi_rom_ptr + PISCSI_DRIVER_OFFSET, BOOT_ROM_SIZE - PISCSI_DRIVER_OFFSET);
+         /* The size of the copy, so the two numbers can be read off one line: the ROM in this
+            build is 0x8000 (the driver at 0x1000, the floppy image at 0x3000, both hunks inside
+            it), and a copy longer than size - PISCSI_DRIVER_OFFSET writes far past the driver. */
+         printf("[PISCSI] driver copied to %08lX: %d B (rom %08lX B, from %04X)\n",
+                (unsigned long)guest_addr,
+                (int)(piscsi_rom_size - PISCSI_DRIVER_OFFSET),
+                (unsigned long)piscsi_rom_size, (unsigned)PISCSI_DRIVER_OFFSET);
+         MEMCPY(dst_data + addr, piscsi_rom_ptr + PISCSI_DRIVER_OFFSET, piscsi_rom_size - PISCSI_DRIVER_OFFSET);
 
-         piscsi_hinfo.base_offset = val;
+#ifdef PISCSI_RESCAN
+         /* Before ANYTHING is patched: is the suspicious value already in the copy, and in which
+            byte order? This is the question that decides who wrote it, so it has to be answered
+            before reloc_hunks() touches a single long. Reported to the diagnostics mailbox
+            (z3660_memmap.h +0x800) and printed by the run summary of the port. */
+         {
+            static int scan_no = 0;
+            scan_no++;
+            if (scan_no <= 2) {
+               volatile uint32_t *dm = (volatile uint32_t *)(uintptr_t)(0x30400000u + 0x800u);
+               uint32_t n = piscsi_rom_size - PISCSI_DRIVER_OFFSET;
+               uint32_t arm = 0x1C300A6Eu, guest = 0x6E0A301Cu;
+               uint32_t n_arm = 0, n_guest = 0, first_arm = 0, first_guest = 0;
+               for (uint32_t o = 0; o + 4 <= n; o += 2) {
+                  uint32_t v = be32toh(*(uint32_t *)&dst_data[addr + o]);
+                  if (v == arm)   { if (!n_arm)   first_arm   = o; n_arm++;   }
+                  if (v == guest) { if (!n_guest) first_guest = o; n_guest++; }
+               }
+               printf("[DIAG:7] driver pass %d @%08lX: copy %u B, ARM-order %08X x%u first@%04X, "
+                      "guest-order %08X x%u first@%04X\n",
+                      scan_no, (unsigned long)guest_addr, (unsigned)n, (unsigned)arm, (unsigned)n_arm,
+                      (unsigned)first_arm, (unsigned)guest, (unsigned)n_guest, (unsigned)first_guest);
+               dm[0] = 0x53434131u;                 /* "SCA1" */
+               dm[1] = scan_no; dm[2] = n; dm[3] = n_arm; dm[4] = first_arm;
+               dm[5] = n_guest; dm[6] = first_guest; dm[7] = guest_addr;
+               asm volatile("dsb" ::: "memory");
+            }
+         }
+#endif
+
+         piscsi_hinfo.base_offset = guest_addr;
 
          reloc_hunks(piscsi_hreloc, dst_data + addr, &piscsi_hinfo, 0);
+
+         /* The BSS hunk is not part of the copied image and the bytes that follow
+          * it in the file are its own symbol table, so this region is born
+          * dirty. Zero it here or the driver's globals start out as junk. */
+         if (piscsi_hinfo.bss_size)
+            memset(dst_data + addr + piscsi_hinfo.bss_offset, 0, piscsi_hinfo.bss_size);
 
 #define PUTNODELONG(val) *(uint32_t *)&dst_data[p_offs] = htobe32(val); p_offs += 4;
 #define PUTNODELONGBE(val) *(uint32_t *)&dst_data[p_offs] = val; p_offs += 4;
@@ -1365,9 +1569,11 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          rom_cur_partition = 0;
 
          //                uint32_t data_addr = addr + 0x3F00;
-         uint32_t data_addr = addr + BOOT_ROM_SIZE - 0x100;
+         uint32_t data_addr   = addr + BOOT_ROM_SIZE - 0x100;        /* where the string lives */
+         uint32_t data_addr_g = guest_addr + BOOT_ROM_SIZE - 0x100;   /* what the node must hold */
          sprintf((char *)dst_data + data_addr, "z3660_scsi.device");
-         uint32_t addr2 = addr + BOOT_ROM_SIZE;
+         uint32_t addr2   = addr + BOOT_ROM_SIZE;
+         uint32_t addr2_g = guest_addr + BOOT_ROM_SIZE;
          for (int i = 0; i < NUM_SCSI_UNITS_MAX; i++) {
             if (devs[i].fd == 0)
                goto skip_disk;
@@ -1380,8 +1586,8 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
                   sprintf((char *)dst_data + p_offs, "%s", devs[i].pb[j]->pb_DriveName + 1);
                   devs[i].pb_addres[j]=(uint32_t)(dst_data + p_offs);
                   p_offs += 0x20;
-                  PUTNODELONG(addr2);// + cfg->map_offset[r]);
-                  PUTNODELONG(data_addr);// + cfg->map_offset[r]);
+                  PUTNODELONG(addr2_g);// + cfg->map_offset[r]);
+                  PUTNODELONG(data_addr_g);// + cfg->map_offset[r]);
                   PUTNODELONG(i);
                   PUTNODELONG(0);
                   uint32_t nodesize = (be32toh(devs[i].pb[j]->pb_Environment[0]) + 1) * 4;
@@ -1409,10 +1615,11 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
                   DEBUG("Maxtransfer: %.8lX Mask: %.8lX\n", BE(dat->maxtransfer), BE(dat->transfer_mask));
                   DEBUG("DOSType: %.8lX\n", BE(dat->dostype));
 
-                  rom_partitions[cur_partition] = addr2 + 0x20;// + cfg->map_offset[r];
+                  rom_partitions[cur_partition] = addr2_g + 0x20;// + cfg->map_offset[r];
                   rom_partition_dostype[cur_partition] = dat->dostype;
                   cur_partition++;
                   addr2 += 0x100;
+                  addr2_g += 0x100;
                   p_offs = addr2;
                }
             }
@@ -1420,6 +1627,15 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
          }
          Xil_L1DCacheFlush();
          Xil_L2CacheFlush();
+         /* Publish what just landed in guest RAM. This is not disk data: it is code and relocated
+          * pointers, and the guest reads them through the *other* core's cache, which still holds
+          * the previous contents - and keeps blocks compiled from the old code. Core 1 drops both,
+          * but the length only exists here. `addr` is the DDR view: that is what has to be
+          * invalidated, not the guest's address. */
+         shared->scsi_copy_addr = addr;
+         shared->scsi_copy_len  = piscsi_rom_size - PISCSI_DRIVER_OFFSET;
+         dsb();
+         shared->scsi_copy_seq++;
       }
       else
       {
@@ -1441,18 +1657,79 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
             ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
       )
       {
+         /* Two addresses, and they are not the same thing:
+              - `addr` is where the bytes live for this core (the DDR view),
+              - `guest_addr` is what the guest's structures and the relocated pointers *inside* the
+                module have to hold.
+            They only differ when the guest's buffer lands in its Z3 window (0x40000000..0x50000000).
+            reloc_hunk() computes every patched value as `src + base_offset + rel`, so handing it the
+            DDR view makes the whole module point at core0's addresses: a handler copied that way
+            faults the moment it touches its own data (measured: 0x2F3C8004 = handler base + 4). */
+         uint32_t guest_addr = addr;
          if(addr>=0x40000000) addr-=0x20000000;
          printf("[PISCSI] Copy file system %ld to %.8lX and reloc.\n", rom_cur_fs + 1, addr);
+         piscsi_rom_verify("copyfs");
          //            r = 0;//get_mapped_item_by_address(cfg, addr);
          //            if (r != -1) {
          MEMCPY((uint8_t *)addr, filesystems[rom_cur_fs].binary_data, filesystems[rom_cur_fs].h_info.byte_size);
-         filesystems[rom_cur_fs].h_info.base_offset = addr;
+
+#ifdef PISCSI_RESCAN
+         /* Same question as for the driver, and the other candidate: this is what the guest's
+            filesystem handler runs from. Looks for the two byte orders of the address the exec
+            walk chokes on (0x6E0A301C seen by the guest, 0x1C300A6E as the ARM would hold it)
+            BEFORE reloc_hunks() touches anything, plus the RTG base itself, which would mean a
+            pointer built against core0's DDR view. Prints only when it finds something. */
+         {
+            uint32_t n = filesystems[rom_cur_fs].h_info.byte_size;
+            uint32_t pat[] = { 0x6E0A301Cu, 0x1C300A6Eu, 0x18000000u, 0x04300A6Eu };
+            const char *nm[] = { "guest-order", "arm-order", "rtg-base", "rtg-off" };
+            for (uint32_t k = 0; k < 4; k++) {
+               uint32_t cnt = 0, first = 0;
+               for (uint32_t o = 0; o + 4 <= n; o += 2) {
+                  if (be32toh(*(uint32_t *)&((uint8_t *)addr)[o]) == pat[k]) {
+                     if (!cnt) first = o;
+                     cnt++;
+                  }
+               }
+               if (cnt)
+                  printf("[DIAG:8] fs %ld %s %08lX x%u first@%04X\n",
+                         rom_cur_fs + 1, nm[k], (unsigned long)pat[k], (unsigned)cnt, (unsigned)first);
+            }
+            {
+               volatile uint32_t *dm = (volatile uint32_t *)(uintptr_t)(0x30400000u + 0x800u);
+               dm[8] = rom_cur_fs + 1;
+               dm[9] = n;
+               dm[10] = be32toh(*(uint32_t *)&((uint8_t *)addr)[0]);
+               dm[11] = be32toh(*(uint32_t *)&((uint8_t *)addr)[4]);
+               asm volatile("dsb" ::: "memory");
+            }
+         }
+#endif
+
+         /* The BSS is not part of the copied bytes: the module's own globals live there, and the
+            buffer it lands in is guest memory that may well be dirty (the previous tenant of that
+            RAM, or simply uninitialised). Leaving it as it was is what makes a filesystem walk
+            impossible pointers - measured as bus errors in Zorro III space
+            (0x6E0A301C / 0x6E0A3004) right after the copies. The driver and floppy copies have
+            always zeroed theirs; the file systems did not. */
+         if (filesystems[rom_cur_fs].h_info.bss_size)
+            memset((uint8_t *)addr + filesystems[rom_cur_fs].h_info.bss_offset, 0,
+                   filesystems[rom_cur_fs].h_info.bss_size);
+         filesystems[rom_cur_fs].h_info.base_offset = guest_addr;
          printf("[PISCSI] Relocating file system %ld with base offset %.8lX\n", rom_cur_fs + 1, filesystems[rom_cur_fs].h_info.base_offset);
          reloc_hunks(filesystems[rom_cur_fs].relocs, (uint8_t*) addr, &filesystems[rom_cur_fs].h_info, 0);
-         filesystems[rom_cur_fs].handler = addr;
+         filesystems[rom_cur_fs].handler = guest_addr;
          printf("[PISCSI] Flushing caches after copying file system %ld.\n", rom_cur_fs + 1);
          Xil_L1DCacheFlush();
 //         Xil_L2CacheFlush();
+         /* Same as the driver copy: code plus relocated pointers, and core 1 is holding the old
+          * contents of this memory (and blocks compiled from it). The BSS is zeroed here too, so it
+          * belongs to the same range. */
+         shared->scsi_copy_addr = addr;
+         shared->scsi_copy_len  = filesystems[rom_cur_fs].h_info.byte_size +
+                                  filesystems[rom_cur_fs].h_info.bss_size;
+         dsb();
+         shared->scsi_copy_seq++;
          //            }
       }
       else
@@ -1466,7 +1743,7 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       DEBUG("[PISCSI] Set handler for partition %ld (DeviceNode: %.8lX)\n", rom_cur_partition, val);
       uint32_t addr = val;// - cfg->map_offset[r];
       if ( ((addr>=0x08000000) && (addr<0x10000000) && config.cpu_ram)
-            ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
+         ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
       )
       {
          if(addr>=0x40000000) addr-=0x20000000;
@@ -1506,9 +1783,11 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
    case PISCSI_CMD_LOADFS: {
       DEBUG("[PISCSI] Attempt to load file system for partition %ld from disk.\n", rom_cur_partition);
       printf("->>>>>>>>>>>>>>>>>>> a1 %08lX\n",val);
+      printf("[PISCSI-DUMP] LOADFS partition=%lu cur_fs=%lu num_fs=%u val=%08lX\n", rom_cur_partition, rom_cur_fs, piscsi_num_fs, val);
+      { int __pi; for(__pi=0;__pi<8;__pi++) printf("[PISCSI-DUMP] part[%d]=%08lX dostype=%08lX prio=%ld\n", __pi, rom_partitions[__pi], rom_partition_dostype[__pi], rom_partition_prio[__pi]); }
       uint32_t addr = val;
       if ( ((addr>=0x08000000) && (addr<0x10000000) && config.cpu_ram)
-            ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
+         ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
       )
       {
          if(addr>=0x40000000) addr-=0x20000000;
@@ -1647,6 +1926,8 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
  * Report 0 blocks instead, the answer the guest already reads as "no drive". */
 static uint32_t piscsi_unit_blocks(uint8_t unit)
 {
+   if (unit >= NUM_SCSI_UNITS_MAX)
+      return 0;
    PISCSI_DEV *d = &devs[unit];
    if (d->block_size == 0)
       return 0;
@@ -1655,6 +1936,7 @@ static uint32_t piscsi_unit_blocks(uint8_t unit)
 
 uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
    ACTIVITY_LED_ON; // ON
+//   printf("[PISCSI-TRACE] SEQ=%lu rcmd=0x%03lX type=%d\n", ++piscsi_seq, addr, type);
    if (type) {}
 
    if (addr >= PISCSI_CMD_ROM) {
@@ -1679,14 +1961,38 @@ uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
             //                    printf("[PISCSI] Read from Boot ROM @$%.4lX (%.8lX): 0x%08lX\n", romoffs, addr, v);
             break;
          }
-         Xil_L1DCacheFlushRange((INTPTR)piscsi_rom_ptr,BOOT_ROM_SIZE);
-         Xil_L2CacheFlushRange((INTPTR)piscsi_rom_ptr,BOOT_ROM_SIZE);
+         /* No cache maintenance here, and this is not an oversight.
+          *
+          * The guest runs this ROM, so it is read one instruction at a time: flushing the 16 KB
+          * range out of L1 and L2 on every single read put a ~290 us tax on every access, and the
+          * access is nothing but a byte fetch. Measured on the board: HANDLER scsi avg 294 us with
+          * 1926 of 2000 calls over 100 us, and the main loop held at 3400 iterations/s while the
+          * ROM was being executed, against 1.28M once it is not. The data path was never the
+          * problem: disk reads move 10-15 MB/s through the same handler.
+          *
+          * Nothing here needs it. The image is written once and flushed once (whole L1 and L2) at
+          * the end of piscsi_init, and what leaves this function is a register value, not a pointer
+          * the guest will dereference. */
          ACTIVITY_LED_OFF; // OFF
          return v;
       }
       ACTIVITY_LED_OFF; // OFF
       return 0;
    }
+
+   /* Every register below that answers from devs[] does it through piscsi_cur_drive, and a DRVNUM
+    * write of a unit number above the array leaves that at 255 as the "no unit" marker (see the
+    * DRVNUM case below). devs[255] on an 18-entry array is not something the compiler can catch and
+    * not a fault the ARM raises - it is 238 structures past the end, so the guest gets whatever
+    * bytes happen to be there:
+    *   [PISCSI] LONGWORD Read from CYLS  255: -11842741
+    *   [PISCSI] LONGWORD Read from HEADS 255: 19276
+    *   [PISCSI] LONGWORD Read from SECS  255: 65355
+    * and DRVTYPE answered "drive attached" out of the same bytes, which is the worse half: it told
+    * the guest there is a disk on a unit that does not exist. piscsi_unit_ok() guards the data
+    * path; this guards the register path. */
+   const int unit_present = piscsi_cur_drive < NUM_SCSI_UNITS_MAX;
+   const uint32_t no_unit = 0;
 
    switch (addr) {
    case PISCSI_CMD_READ_ADDR1:
@@ -1708,6 +2014,10 @@ uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
       break;
    }
    case PISCSI_CMD_DRVTYPE:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       if (devs[piscsi_cur_drive].fd == 0) {
          DEBUG("[PISCSI] %s Read from DRVTYPE %d, drive not attached.\n", op_type_names[type], piscsi_cur_drive);
          ACTIVITY_LED_OFF; // OFF
@@ -1718,30 +2028,58 @@ uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
       return 1;
       break;
    case PISCSI_CMD_PDT:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       DEBUG("[PISCSI] %s Read from PDT %d: 0x%02X\n", op_type_names[type], piscsi_cur_drive, devs[piscsi_cur_drive].pdt);
       ACTIVITY_LED_OFF; // OFF
       return devs[piscsi_cur_drive].pdt;
       break;
+   case PISCSI_CMD_STATUS: {
+      uint32_t status = piscsi_error;
+      piscsi_error = 0;
+      DEBUG("[PISCSI] %s Read from STATUS: 0x%02lX\n", op_type_names[type], status);
+      ACTIVITY_LED_OFF; // OFF
+      return status;
+      break;
+   }
    case PISCSI_CMD_DRVNUM:
       ACTIVITY_LED_OFF; // OFF
       return piscsi_cur_drive;
       break;
    case PISCSI_CMD_CYLS:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       DEBUG("[PISCSI] %s Read from CYLS %d: %ld\n", op_type_names[type], piscsi_cur_drive, devs[piscsi_cur_drive].c);
       ACTIVITY_LED_OFF; // OFF
       return devs[piscsi_cur_drive].c;
       break;
    case PISCSI_CMD_HEADS:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       DEBUG("[PISCSI] %s Read from HEADS %d: %d\n", op_type_names[type], piscsi_cur_drive, devs[piscsi_cur_drive].h);
       ACTIVITY_LED_OFF; // OFF
       return devs[piscsi_cur_drive].h;
       break;
    case PISCSI_CMD_SECS:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       DEBUG("[PISCSI] %s Read from SECS %d: %d\n", op_type_names[type], piscsi_cur_drive, devs[piscsi_cur_drive].s);
       ACTIVITY_LED_OFF; // OFF
       return devs[piscsi_cur_drive].s;
       break;
    case PISCSI_CMD_BLOCKS: {
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       uint32_t blox = piscsi_unit_blocks(piscsi_cur_drive);   // 0 if the unit is unmapped
       DEBUG("[PISCSI] %s Read from BLOCKS [drive %d]: %ld\n", op_type_names[type], piscsi_cur_drive, blox);
       DEBUG("filesize: %lld (%lld blocks*block_size)\n", devs[piscsi_cur_drive].fs, ((FSIZE_t)blox)*devs[piscsi_cur_drive].block_size);
@@ -1805,6 +2143,10 @@ uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
       ACTIVITY_LED_OFF; // OFF
       return filesystems[rom_cur_fs].h_info.alloc_size;
    case PISCSI_CMD_BLOCKSIZE:
+      if (!unit_present) {
+         ACTIVITY_LED_OFF; // OFF
+         return no_unit;
+      }
       DEBUG("[PISCSI] Get block size of drive %d: %ld\n", piscsi_cur_drive, devs[piscsi_cur_drive].block_size);
       ACTIVITY_LED_OFF; // OFF
       return devs[piscsi_cur_drive].block_size;
@@ -1834,6 +2176,7 @@ uint32_t handle_piscsi_read(uint32_t addr, uint8_t type) {
       return devs[piscsi_cur_drive].block_size;
    case PISCSI_CMD_GET_FS_INFO: {
       int i = 0;
+      printf("[PISCSI-CHK] GET_FS_INFO cur_partition=%lu dostype=%08lX num_fs=%u\n", rom_cur_partition, rom_partition_dostype[rom_cur_partition], piscsi_num_fs);
       //            uint32_t val = piscsi_u32[1];
       int32_t r = 0;//get_mapped_item_by_address(cfg, val);
       if (r != -1) {

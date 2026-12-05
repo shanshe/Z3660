@@ -19,8 +19,10 @@ static uint32_t debug_sequence_counter = 0;
  */
 void z3660_debug_arm_init(void)
 {
-    printf("[ARM Debug] Z3660 ARM debug system initialized\n");
-    printf("[ARM Debug] Ready to receive debug string pointers from Amiga\n");
+    /* Leaves the REG_ZZ_DEBUG channel ready without polluting the console on every boot.
+     * Uncomment these two lines if you need to check that the channel is alive. */
+    /* printf("[ARM Debug] Z3660 ARM debug system initialized\n"); */
+    /* printf("[ARM Debug] Ready to receive debug string pointers from Amiga\n"); */
     z3660_debug_system_initialized = 1;
     debug_sequence_counter = 0;
 }

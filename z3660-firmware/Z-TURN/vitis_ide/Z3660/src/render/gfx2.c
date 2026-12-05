@@ -10,8 +10,8 @@
 #define kprintf(...)
 //#define kprintf printf
 #include "gfx2.h"
-#include "../video.h"
-#include "../rtg/gfx.h"
+#include "video.h"
+#include "z3660_rtg_lib/gfx.h"
 
 #define M_PI 3.14159265358979323846
 
@@ -85,15 +85,6 @@ void swap(Point *p0, Point *p1)
 #define ABS(x) ((x)>0?(x):-(x))
 extern ZZ_VIDEO_STATE vs;
 
-uint16_t argb888_to_rgb565(uint32_t argb)
-{
- // R: FF00 -> 7e0
-	uint16_t c;
-	c =(argb&0xF80000)>>8;
-	c|=(argb&0x00FC00)>>5;
-	c|=(argb&0x0000F8)>>3;
-	return(swap16(c));
-}
 uint16_t rgba888_to_rgb565(uint32_t rgba)
 {
  // R: FF00 -> 7e0

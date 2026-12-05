@@ -1,419 +1,36 @@
 #include "config_clk.h"
+#include "seed_regs.h"      /* cd[] + seeds (portable, no longer live here) */
 #include "config_file.h"
 #include "main.h"
 #include <stdio.h>
 #include "version.h"
 #include "alfa.txt"
+#include "z3660_rtg_lib/zzregs.h"   /* REG_ZZ_TIMING_* */
+#include "z3660_rtg_lib/rtg_hal.h"  /* rtg_hal_write_value_to_reg */
+#include "xtime_l.h"                /* XTime / COUNTS_PER_SECOND (PLL lock timeout) */
+
+#define PLL_LOCK_TIMEOUT_MS 1000    /* Abort the lock wait after 1 s */
+
+void write_rtg_register(uint32_t zaddr, uint32_t zdata);
 
 XClk_Wiz clkwiz0;
 XClk_Wiz_Config conf0;
 int timing_selected=0;
 void print_hdmi_ln(int xpos, char *message, int line_inc);
 
-clock_data cd[]={
-      {// 50 MHz
-            .clk            = 50, .M            =     24, .D                =  3,
-            .axi.divider    = 16, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 32, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 64, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 32, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 55 MHz
-            .clk            = 55, .M            =     22, .D                =  5,
-            .axi.divider    =  8, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 16, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 32, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 60 MHz
-            .clk            = 60, .M            =     24, .D                =  5,
-            .axi.divider    =  8, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 16, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 32, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 65 MHz
-            .clk            = 65, .M            =     26, .D                =  5,
-            .axi.divider    =  8, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 16, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 32, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 70 MHz
-            .clk            = 70, .M            =     28, .D                =  5,
-            .axi.divider    =  8, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 16, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 32, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 75 MHz
-            .clk            = 75, .M            =     30, .D                =  5,
-            .axi.divider    =  8, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 16, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 32, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 64, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 64, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 80 MHz
-            .clk            = 80, .M            =     24, .D                =  5,
-            .axi.divider    =  6, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 12, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 24, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 12, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 48, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 48, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 85 MHz
-            .clk            = 85, .M            =     25, .D                =  5,
-            .axi.divider    =  6, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 12, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 24, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 12, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 48, .cpuclk.phase = 180+60, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 48, .clk90.phase  = 270+60, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 90 MHz
-            .clk            = 90, .M            =     27, .D                =  5,
-            .axi.divider    =  6, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 12, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 24, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 12, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 48, .cpuclk.phase = 180+40, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 48, .clk90.phase  = 270+40, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {// 95 MHz
-            .clk            = 95, .M            =     28, .D                =  5,
-            .axi.divider    =  6, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 12, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 24, .clken.phase  =     40, .clken.dutycycle  = 50,
-            .bclk.divider   = 12, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 48, .cpuclk.phase = 180+40, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 48, .clk90.phase  = 270+40, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {//100 MHz
-            .clk            =100, .M            =     30, .D                =  5,
-            .axi.divider    =  6, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   = 12, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 24, .clken.phase  =     40, .clken.dutycycle  = 50,
-            .bclk.divider   = 12, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 48, .cpuclk.phase = 180+40, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 48, .clk90.phase  = 270+40, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {//105 MHz
-            .clk            =105, .M            =     21, .D                =  5,
-            .axi.divider    =  4, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   =  8, .pclk.phase   =    -20, .pclk.dutycycle   = 50,
-            .clken.divider  = 16, .clken.phase  =     60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -20, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 32, .cpuclk.phase = 180+40, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 32, .clk90.phase  = 270+40, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {//110 MHz
-            .clk            =110, .M            =     22, .D                =  5,
-            .axi.divider    =  4, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   =  8, .pclk.phase   =    -25, .pclk.dutycycle   = 50,
-            .clken.divider  = 16, .clken.phase  =    -60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -25, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 32, .cpuclk.phase =    240, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 32, .clk90.phase  =    330, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {//115 MHz
-            .clk            =115, .M            =     23, .D                =  5,
-            .axi.divider    =  4, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   =  8, .pclk.phase   =    -25, .pclk.dutycycle   = 50,
-            .clken.divider  = 16, .clken.phase  =    -60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -25, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 32, .cpuclk.phase =    240, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 32, .clk90.phase  =    330, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-      {//120 MHz
-            .clk            =120, .M            =     24, .D                =  5,
-            .axi.divider    =  4, .axi.phase    =      0, .axi.dutycycle    = 50,
-            .pclk.divider   =  8, .pclk.phase   =    -25, .pclk.dutycycle   = 50,
-            .clken.divider  = 16, .clken.phase  =    -60, .clken.dutycycle  = 50,
-            .bclk.divider   = 16, .bclk.phase   =    -25, .bclk.dutycycle   = 50,
-            .cpuclk.divider = 32, .cpuclk.phase =    240, .cpuclk.dutycycle = 50,
-            .clk90.divider  = 32, .clk90.phase  =    330, .clk90.dutycycle  = 50,
-            .emu_extra_phase=  0},
-};
-void trim_whitespace(char *str);
-void get_next_string(char *str, char *str_out, int *strpos, char separator);
-int get_int_type(char *cmd);
-enum TIMING_ITEMS{
-   NONE,
-   INDEX,
-   GLOBAL_MULTIPLIER,
-   GLOBAL_DIVIDER,
-   PCLK_PHASE,
-   CLKEN_PHASE,
-   BCLK_PHASE,
-   CPUCLK_PHASE,
-   CLK90_PHASE,
-   PCLK_DIVIDER,
-   CLKEN_DIVIDER,
-   BCLK_DIVIDER,
-   CPUCLK_DIVIDER,
-   CLK90_DIVIDER,
-   EMU_EXTRA_PHASE,
-   TIMING_ITEMS_NUM
-};
-const char *timing_item_names[TIMING_ITEMS_NUM] = {
-      "NONE",
-      "index",
-      "global.multiplier",
-      "global.divider",
-      "pclk.phase",
-      "clken.phase",
-      "bclk.phase",
-      "cpuclk.phase",
-      "clk90.phase",
-      "pclk.divider",
-      "clken.divider",
-      "bclk.divider",
-      "cpuclk.divider",
-      "clk90.divider",
-      "emu_extra_phase",
-};
-int get_timing_item_type(char *cmd) {
-   for (int i = 0; i < TIMING_ITEMS_NUM; i++) {
-      if (strcmp(cmd, timing_item_names[i]) == 0) {
-         return i;
-      }
-   }
-   return NONE;
-}
-void trim_equal(char *str) {
-   //trailing white spaces
-  while (strlen(str) != 0 && (str[strlen(str) - 1] == '=' || str[strlen(str) - 1] == '\t' || str[strlen(str) - 1] == 0x0A || str[strlen(str) - 1] == 0x0D)) {
-    str[strlen(str) - 1] = '\0';
-  }
-}
-int read_timings(void)
-{
-   char Filename[]=DEFAULT_ROOT "timings/timings.txt";
-   char timings_filename[100];
-   static FIL fil;      /* File object */
-   static FATFS fatfs;
+/* The timings parser (enum TIMING_ITEMS, timing_item_names,
+ * get_timing_item_type and read_timings) now lives in seed_regs.c: it is PORTABLE
+ * (does not touch the PLL) and so fs-uae compiles it too. The firmware needs
+ * nothing else: config_clk.h -> seed_regs.h already declares it. */
 
-   TCHAR *Path = DEFAULT_ROOT;
-
-   f_clk_mount(&fatfs, Path, 1); // 1 mount immediately
-   int ret;
-   ret=f_open(&fil,Filename, FA_OPEN_EXISTING | FA_READ);
-   if(ret==FR_OK)
-   {
-      printf("Reading %s file \n",Filename);
-      char temp[40];
-      memset(timings_filename, 0x00, sizeof(timings_filename));
-      memset(temp, 0x00, sizeof(temp));
-      f_gets(temp, (s32)sizeof(temp), &fil);
-      f_close(&fil);
-      sprintf(timings_filename,"%stimings/%s",DEFAULT_ROOT,temp);
-      trim_equal(timings_filename);
-      ret=f_open(&fil,timings_filename, FA_OPEN_EXISTING | FA_READ);
-      if(ret==FR_OK)
-      {
-//#define debug_printf printf
-#define debug_printf(...)
-         int cur_line = 1;
-         char line[512];
-         char cur_cmd[128];
-         int index=0;
-         printf("Reading %s file \n",timings_filename);
-         while(!f_eof(&fil))
-         {
-            int str_pos = 0;
-            memset(line, 0x00, sizeof(line));
-            f_gets(line, (s32)sizeof(line), &fil);
-
-            if (strlen(line) <= 2 || line[0] == '#')
-               goto skip_line;
-
-            trim_whitespace(line);
-
-            get_next_string(line, cur_cmd, &str_pos, ' ');
-            int item=get_timing_item_type(cur_cmd);
-            switch(item){
-            case INDEX:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               index=get_int_type(cur_cmd);
-               debug_printf("index %d\n",index);
-               break;
-            case GLOBAL_MULTIPLIER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].M=get_int_type(cur_cmd);
-               debug_printf("    global.multiplier   = %d\n",cd[index].M);
-               break;
-            case GLOBAL_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].D=get_int_type(cur_cmd);
-               debug_printf("    global.divider   = %d\n",cd[index].D);
-               break;
-            case PCLK_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].pclk.phase=get_int_type(cur_cmd);
-               debug_printf("    pclk.phase   = %d\n",cd[index].pclk.phase);
-               break;
-            case CLKEN_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].clken.phase=get_int_type(cur_cmd);
-               debug_printf("    clken.phase  = %d\n",cd[index].clken.phase);
-               break;
-            case BCLK_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].bclk.phase=get_int_type(cur_cmd);
-               debug_printf("    bclk.phase   = %d\n",cd[index].bclk.phase);
-               break;
-            case CPUCLK_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].cpuclk.phase=get_int_type(cur_cmd);
-               debug_printf("    cpuclk.phase = %d\n",cd[index].cpuclk.phase);
-               break;
-            case CLK90_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].clk90.phase=get_int_type(cur_cmd);
-               debug_printf("    clk90.phase  = %d\n",cd[index].clk90.phase);
-               break;
-            case PCLK_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].pclk.divider=get_int_type(cur_cmd);
-               cd[index].axi.divider=cd[index].pclk.divider/2;
-               debug_printf("    pclk.divider   = %d\n",cd[index].pclk.divider);
-               break;
-            case CLKEN_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].clken.divider=get_int_type(cur_cmd);
-               debug_printf("    clken.divider  = %d\n",cd[index].clken.divider);
-               break;
-            case BCLK_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].bclk.divider=get_int_type(cur_cmd);
-               debug_printf("    bclk.divider   = %d\n",cd[index].bclk.divider);
-               break;
-            case CPUCLK_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].cpuclk.divider=get_int_type(cur_cmd);
-               debug_printf("    cpuclk.divider = %d\n",cd[index].cpuclk.divider);
-               break;
-            case CLK90_DIVIDER:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].clk90.divider=get_int_type(cur_cmd);
-               debug_printf("    clk90.divider  = %d\n",cd[index].clk90.divider);
-               break;
-            case EMU_EXTRA_PHASE:
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               get_next_string(line, cur_cmd, &str_pos, ' ');
-               cd[index].emu_extra_phase=get_int_type(cur_cmd);
-               debug_printf("    emu_extra_phase = %d\n",cd[index].emu_extra_phase);
-               break;
-            case NONE:
-            default:
-               debug_printf("[TIM] Unknown timing setting %s on line %d.\n", cur_cmd, cur_line);
-               break;
-            }
-            skip_line:
-            cur_line++;
-         }
-         f_close(&fil);
-         return(1);
-      }
-   }
-   return(0);
-}
-
+/* write_timings(): the portable implementation lives in seed_regs.c. Here only
+ * the firmware pieces are wired (REVISION_* and print_hdmi_ln), so that
+ * fs-uae/host use the SAME write without depending on version.h/alfa.txt. */
+static void wt_print_cb(const char *msg) { print_hdmi_ln(0,(char*)msg,1); }
 int write_timings(void)
 {
-   char Filename[]=DEFAULT_ROOT "timings/timings.txt";
-   char timings_filename[100];
-   static FIL fil;      /* File object */
-   static FATFS fatfs;
-
-   TCHAR *Path = DEFAULT_ROOT;
-
-   f_clk_mount(&fatfs, Path, 1); // 1 mount immediately
-   int ret;
-   ret=f_open(&fil,Filename, FA_OPEN_EXISTING | FA_READ);
-   if(ret!=FR_OK)
-   {
-      // hummmm we have to recreate tthe timings settings from scratch
-      f_mkdir(DEFAULT_ROOT "timings");
-      ret=f_open(&fil,Filename, FA_CREATE_ALWAYS | FA_WRITE);
-      f_printf(&fil,"default_timings.txt\n");
-      f_close(&fil);
-      ret=f_open(&fil,Filename, FA_OPEN_EXISTING | FA_READ);
-   }
-   {
-      printf("Reading %s file \n",Filename);
-      char temp[40];
-      memset(timings_filename, 0x00, sizeof(timings_filename));
-      memset(temp, 0x00, sizeof(temp));
-      f_gets(temp, (s32)sizeof(temp), &fil);
-      f_close(&fil);
-      sprintf(timings_filename,"%stimings/%s",DEFAULT_ROOT,temp);
-      trim_equal(timings_filename);
-      ret=f_open(&fil,timings_filename, FA_CREATE_ALWAYS | FA_WRITE);
-      if(ret==FR_OK)
-      {
-         char message[100];
-         sprintf(message,"Writing %s file",timings_filename);
-         print_hdmi_ln(0,message,1);
-         printf("%s\n",message);
-         f_printf(&fil,"# %s\n",timings_filename);
-         if(REVISION_BETA > 0)
-         {
-            if(REVISION_ALFA > 0)
-               f_printf(&fil,"# Generated by version %d.%02d BETA %d ALFA %d\n",REVISION_MAJOR,REVISION_MINOR,REVISION_BETA,REVISION_ALFA);
-            else
-               f_printf(&fil,"# Generated by version %d.%02d BETA %d\n",REVISION_MAJOR,REVISION_MINOR,REVISION_BETA);
-         }
-         else
-            f_printf(&fil,"# Generated by version %d.%02d\n",REVISION_MAJOR,REVISION_MINOR);
-         for(unsigned int i=0;i<sizeof(cd)/sizeof(cd[0]);i++)
-         {
-            f_printf(&fil,"index %d\n",i);
-            f_printf(&fil,"# %d MHz\n",cd[i].clk);
-            f_printf(&fil,"    global.multiplier = %3d\n", cd[i].M);
-            f_printf(&fil,"    global.divider    = %3d\n", cd[i].D);
-            f_printf(&fil,"    pclk.phase   = %3d\n", cd[i].pclk.phase);
-            f_printf(&fil,"    clken.phase  = %3d\n", cd[i].clken.phase);
-            f_printf(&fil,"    bclk.phase   = %3d\n", cd[i].bclk.phase);
-            f_printf(&fil,"    cpuclk.phase = %3d\n", cd[i].cpuclk.phase);
-            f_printf(&fil,"    clk90.phase  = %3d\n", cd[i].clk90.phase);
-            f_printf(&fil,"    pclk.divider   = %3d\n", cd[i].pclk.divider);
-            f_printf(&fil,"    clken.divider  = %3d\n", cd[i].clken.divider);
-            f_printf(&fil,"    bclk.divider   = %3d\n", cd[i].bclk.divider);
-            f_printf(&fil,"    cpuclk.divider = %3d\n", cd[i].cpuclk.divider);
-            f_printf(&fil,"    clk90.divider  = %3d\n", cd[i].clk90.divider);
-            f_printf(&fil,"    emu_extra_phase = %3d\n", cd[i].emu_extra_phase);
-         }
-         f_close(&fil);
-         return(1);
-      }
-   }
-   return(0);
+   return write_timings_ext(REVISION_MAJOR, REVISION_MINOR,
+                            REVISION_BETA, REVISION_ALFA, wt_print_cb);
 }
 
 void print_clkinfo(char * str,uint32_t base,uint32_t address)
@@ -433,27 +50,13 @@ void print_clkinfo(char * str,uint32_t base,uint32_t address)
 
 }
 uint32_t clken=1;
-unsigned int get_clock_index(int clk)
-{
-   unsigned int ind;
+/* ZTop Timings tabs (Amiga) read their widgets back from the card's registers.
+ * The firmware owns cd[]; seed REG_ZZ_TIMING_* with one entry so the Amiga can
+ * show the timing currently in use (and re-seed when the user changes the index).
+ * The index register is written with rtg_hal_write_value_to_reg (a plain store
+ * that bypasses the dispatcher): using write_rtg_register here would re-enter
+ * boot_timing_index_write -> seed_timing_registers -> endless recursion. */
 
-   if(clk>115)      ind=14;
-   else if(clk>110) ind=13;
-   else if(clk>105) ind=12;
-   else if(clk>100) ind=11;
-   else if(clk>95)  ind=10;
-   else if(clk>90)  ind=9;
-   else if(clk>85)  ind=8;
-   else if(clk>80)  ind=7;
-   else if(clk>75)  ind=6;
-   else if(clk>70)  ind=5;
-   else if(clk>65)  ind=4;
-   else if(clk>60)  ind=3;
-   else if(clk>55)  ind=2;
-   else if(clk>50)  ind=1;
-   else             ind=0;
-   return ind;
-}
 void configure_clk(int clk, int verbose, int emu)
 {
 #ifndef CPU_FIXED_FREQUENCY
@@ -514,7 +117,30 @@ void configure_clk(int clk, int verbose, int emu)
 
    XClk_Wiz_WriteReg(XPAR_CLK_WIZ_0_BASEADDR, 0x25C, 0x00000003);
 
-   while(XClk_Wiz_ReadReg(XPAR_CLK_WIZ_0_BASEADDR, 0x004)==0);
+   /* Wait for the MMCM/clock-wizard to lock, but NEVER unbounded: a bare
+    * `while(read(0x004)==0);` hangs the ARM forever if the PLL does not lock
+    * (bad M/D/divider combination, or the register block not responding),
+    * with no UART output at all - exactly the "silent stop after the previous
+    * debug line" symptom. Time out after PLL_LOCK_TIMEOUT_MS and shout in red. */
+   {
+      XTime t_start, t_now;
+      XTime_GetTime(&t_start);
+      while (XClk_Wiz_ReadReg(XPAR_CLK_WIZ_0_BASEADDR, 0x004) == 0)
+      {
+         XTime_GetTime(&t_now);
+         if ((t_now - t_start) >
+             ((XTime)COUNTS_PER_SECOND * PLL_LOCK_TIMEOUT_MS / 1000))
+         {
+            printf("\e[30m\e[101m[CLK] PLL LOCK TIMEOUT after %d ms "
+                   "(clk=%d MHz, index=%d, M=%lu D=%lu, STATUS=0x%08lX) "
+                   "- continuing anyway\e[0m\n",
+                   PLL_LOCK_TIMEOUT_MS, clk, (int)ind,
+                   (unsigned long)cd[ind].M, (unsigned long)cd[ind].D,
+                   (unsigned long)XClk_Wiz_ReadReg(XPAR_CLK_WIZ_0_BASEADDR, 0x004));
+            break;
+         }
+      }
+   }
 
 #else
    printf("Clk config bypassed ...\n");

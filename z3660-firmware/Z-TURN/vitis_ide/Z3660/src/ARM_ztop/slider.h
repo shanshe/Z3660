@@ -34,7 +34,7 @@ extern Slider *slider_bptoff;
 
 #define SLIDER(t) do {                                                  \
    int steps=t->w/(((t->max-t->min)/(t->step*2)));                      \
-   FILLRECT(   t->x,   t->y,   t->w,   t->h, 0x00A8A8A8);               \
+   FILLRECT(   t->x,   t->y,   t->w+1,   t->h, 0x00A8A8A8);             \
    for(int i=0;i<((t->max-t->min)/(t->step*2)+1);i++) {                 \
       FILLRECT( t->x+i*steps  , t->y, 1, t->h, 0x00000000);             \
       FILLRECT( t->x+i*steps+1, t->y, 1, t->h, 0x00FFFFFF);             \
@@ -57,7 +57,7 @@ extern Slider *slider_bptoff;
    else                                                                      \
       displayStringAt(Font,t->x+t->w+10,t->y+1,(uint8_t*)message,LEFT_MODE); \
    int x1=((t->pos-t->min)*(t->w-5)/(t->max-t->min));                        \
-   FILLRECT(    t->x+1,   t->y+5, x1-2, 4-1, 0x006088BE);                    \
+   FILLRECT(    t->x+1,   t->y+5, x1-1, 4-1, 0x006088BE);                    \
    x1=t->x+((t->pos-t->min)*(t->w-5))/(t->max-t->min); int w1=5;             \
    FILLRECT(    x1+1,      t->y+1, w1-2, t->h-1, 0x00A8A8A8);                \
    FILLRECT(      x1,        t->y,   w1,      1, 0x00FFFFFF);                \

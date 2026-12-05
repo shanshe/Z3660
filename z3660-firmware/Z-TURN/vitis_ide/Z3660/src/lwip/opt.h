@@ -92,11 +92,7 @@
  * lwIP functions/structures from more than one context at a time!)
  */
 #if !defined NO_SYS || defined __DOXYGEN__
-#ifdef USE_RTOS
-#define NO_SYS                          0
-#else
 #define NO_SYS                          1
-#endif
 #endif
 /**
  * @}

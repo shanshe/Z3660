@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA */
 #include <errno.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <inttypes.h> // PRId32 PRIx32
 
 #include "jedecfile.h"
 //#include "io_exception.h"
@@ -40,9 +41,10 @@ int jedec_get_fuse(jedec_data_t jed, unsigned idx)
 {
    unsigned int bval, bit;
    if(idx >= jed->fuse_count)
+   {
       printf("jedec_get_fuse exception\n"); // exception
-   //   printf("jedec_get_fuse() idx %d jed->fuse_list %08X\n",idx,jed->fuse_list);
-
+      printf("jedec_get_fuse() idx %" PRId16 " jed->fuse_list %" PRIx32 "\n",idx,(uint32_t)jed->fuse_list);
+   }
    bval = idx / 8;
    bit  = idx % 8;
    return (jed->fuse_list[bval] & (1 << bit))? 1 : 0;

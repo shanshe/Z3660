@@ -2,13 +2,14 @@
 #define _LIST_SELECT_H_
 #include <inttypes.h>
 #include "ztop.h"
+#include "../config_file.h"   /* ADF_MAX / ADF_PATH_MAX: the list is the one from the config */
 
 typedef struct {
 	int x;
 	int y;
 	int w;
 	int h;
-	char text[21][150];
+   char text[ADF_MAX+1][ADF_PATH_MAX];   /* +1: entry 0 is "Disabled" */
 	uint8_t is_pressed;
 	uint8_t b_was_at_cursor;
 	void (*action)(void *ls);
@@ -47,8 +48,8 @@ extern ListSelect *ls_arm_frequency;
 #define LISTSEL(x,y,w,h) do {\
 	FILLRECT(   x+3, y+2, w-6, h-2, 0x00A8A8A8); \
 	FILLRECT(     x,   y,   w,   1, 0x00FFFFFF); \
-	FILLRECT(     x, y+1,   1, h-1, 0x00FFFFFF); \
-	FILLRECT(   x+1, y+1,   1, h-2, 0x00FFFFFF); \
+	FILLRECT(     x, y+1,   1, h  , 0x00FFFFFF); \
+	FILLRECT(   x+1, y+1,   1, h-1, 0x00FFFFFF); \
 	Font->BackColor=0x00A8A8A8; \
 	Font->TextColor=0x00000000; \
 	displayStringAt(Font,x+5,y+1,(uint8_t*)"\x80",LEFT_MODE); \

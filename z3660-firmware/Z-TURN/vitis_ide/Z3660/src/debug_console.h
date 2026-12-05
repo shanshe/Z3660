@@ -35,6 +35,7 @@ typedef struct {
    uint8_t debug_audio;
    uint8_t debug_ethernet;
    uint8_t debug_soft3d;
+   uint8_t debug_key;
    uint8_t debug_i2c;
    uint8_t cmd;
    uint8_t subcmd;

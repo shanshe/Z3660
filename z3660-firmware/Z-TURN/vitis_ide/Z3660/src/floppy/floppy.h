@@ -18,7 +18,23 @@
 #define ADF_HD_SIZE          (ADF_TOTAL_SECTORS_HD * ADF_SECTOR_SIZE)  // 1802240
 
 #define NUM_FLOPPY_UNITS 8
-#define PIFLP_DRIVER_OFFSET 0x2600
+/*
+ * Offset of z3660_floppy.device inside z3660_scsi.rom (the shared autoconfig
+ * ROM: bootrom + SCSI driver + floppy driver). It MUST match
+ * PIFLP_DRIVER_OFFSET in scsi/makerom.c of z3660_dev_drivers, which is what
+ * lays the ROM out.
+ *
+ * It used to be 0x2600 with the SCSI driver starting at 0x1000 and being 8120
+ * bytes long: the floppy driver began 2488 bytes BEFORE the SCSI one ended,
+ * so both drivers overlapped. The ROM is now 32 KB (0x8000) and the drivers sit
+ * one after the other with no overlap:
+ *
+ *     0x0000 - 0x1000   bootldr
+ *     0x1000 - 0x3000   z3660_scsi.device    (PISCSI_DRIVER_OFFSET)
+ *     0x3000 - 0x5000   z3660_floppy.device  (PIFLP_DRIVER_OFFSET)
+ *     0x5000 - 0x8000   spare
+ */
+#define PIFLP_DRIVER_OFFSET 0x3000
 
 // Floppy drive types
 enum floppy_drive_type {
@@ -49,5 +65,11 @@ int pifloppy_init(void);
 void pifloppy_shutdown(void);
 void handle_pifloppy_reg_write(uint32_t addr, uint32_t val, uint8_t type);
 uint32_t handle_pifloppy_read(uint32_t addr, uint8_t type);
+
+/* Mount/eject an ADF in a unit, on request. Used by the on-screen menu through
+ * the PIFLP registers; the file work has to happen on this side because the
+ * Amiga cannot reach the SD card. Nothing is persisted and nothing restarts. */
+int  pifloppy_mount(int unit, const char *path);
+void pifloppy_unmount(int unit);
 
 #endif /* _FLOPPY_H_ */

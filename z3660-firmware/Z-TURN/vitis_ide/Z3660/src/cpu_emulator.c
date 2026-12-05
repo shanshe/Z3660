@@ -15,9 +15,75 @@
 #include "xscuwdt.h"
 #include "scsi/scsi.h"
 #include "floppy/floppy.h"
+#include "video.h"
+#include "xtime_l.h"
 
-void write_rtg_register(uint16_t zaddr,uint32_t zdata);
-uint32_t read_rtg_register(uint16_t zaddr);
+/* PROFILE_HANDLER: times the register handler itself (not the ACK handshake),
+ * shared with rtg.c (which owns the implementation) so the 060 and emulator
+ * paths report the same way.
+ * See profile_handler.h and NOTES_blocking_regs.md. */
+#define PH_TYPE XTime
+#include "profile_handler.h"
+
+/* --- PROFILE_EMU_ACK ----------------------------------------------------
+ * Same idea as PROFILE_ACK_REQUEST in rtg/rtg.c, but for the EMULATOR path:
+ * the Core 1 (emulated 68k) publishes a request in shared memory and spins on
+ * `while(shared->write_rtg==1){NOP;}` until Core 0 serves it below. That spin
+ * is what pins the CPU at 100% in emulator mode -- the equivalent of the bus
+ * stall a real 68060 suffers. This block times how long Core 0 takes to serve
+ * each request, so both paths report the same way.
+ *
+ * Only printf; no behaviour change. See NOTES_blocking_regs.md. */
+#define PROFILE_EMU_ACK
+/* Minimum wall time between two EMU-ACK report lines. The console is slow and
+ * the report runs inside the ACK window (68k stalled), so flooding it costs
+ * real time and can distort the measurement. Raise/lower as needed. */
+#define EMU_ACK_MIN_GAP_MS 2000
+#ifdef PROFILE_EMU_ACK
+uint32_t get_current_cpu_frequency(void);
+
+/* Shared histogram, same format/scale as rtg.c so the numbers are comparable.
+ * Receives RAW XTime ticks; converts to us here so max is tracked consistently. */
+static void emu_ack_report(XTime ticks)
+{
+    static uint32_t h[4] = {0,0,0,0};   /* <10us <50us <100us >=100us */
+    static XTime max_ticks = 0;
+    static uint32_t n = 0;
+    /* Per-slot gate: at most one line every EMU_ACK_MIN_GAP_MS of wall time.
+     * The old rule (report every 2000 OR on any >=100us sample) flooded the
+     * UART from inside the ACK window, where every character printed is time
+     * spent with the 68k stalled -- it could both hide and distort the very
+     * latency being measured. Histogram and max keep accumulating across the
+     * gate, so the numbers stay valid: they are just reported less often. */
+    static XTime last_report = 0;
+    uint32_t div = get_current_cpu_frequency() / 2000000;
+    XTime d;
+    if (div == 0) div = 333;
+    d = ticks / div;
+    if (ticks > max_ticks) max_ticks = ticks;
+    if      (d <  10) h[0]++;
+    else if (d <  50) h[1]++;
+    else if (d < 100) h[2]++;
+    else              h[3]++;
+    n++;
+    {
+        XTime now; XTime_GetTime(&now);
+        /* EMU_ACK_MIN_GAP_MS * 1000 us -> ticks (div converts ticks to us). */
+        XTime gap_ticks = (XTime)(EMU_ACK_MIN_GAP_MS * 1000) * div;
+        if (n >= 2000 && (XTime)(now - last_report) >= gap_ticks) {
+            last_report = now;
+            printf("EMU-ACK: <10us=%lu <50us=%lu <100us=%lu >=100us=%lu | max=%lluus (div=%lu)%s\n",
+                   (unsigned long)h[0], (unsigned long)h[1], (unsigned long)h[2],
+                   (unsigned long)h[3], (uint64_t)(max_ticks / div), (unsigned long)div,
+                   ((uint64_t)(max_ticks / div) >= 100) ? "  <-- LONG" : "");
+            n = 0; h[0]=h[1]=h[2]=h[3]=0; max_ticks = 0;
+        }
+    }
+}
+#endif
+
+void write_rtg_register(uint32_t zaddr,uint32_t zdata);
+uint32_t read_rtg_register(uint32_t zaddr);
 void reset_run(int cpu_boot_mode,int counter, int counter_max,int long_int);
 void reset_init(void);
 
@@ -53,29 +119,18 @@ int load_rom(void)
       goto retry;
    }
    char *kickstart_pointer=0;
-   switch(config.kickstart)
+   if(config.kickstart==0)
    {
-   case 0:
       f_umount(Path);
       return(2);
-      break;
-#define CASE_KICKSTART(x) case x:\
-      kickstart_pointer=&config.kickstart ## x[0];\
-      break;
-      CASE_KICKSTART(1)
-      CASE_KICKSTART(2)
-      CASE_KICKSTART(3)
-      CASE_KICKSTART(4)
-      CASE_KICKSTART(5)
-      CASE_KICKSTART(6)
-      CASE_KICKSTART(7)
-      CASE_KICKSTART(8)
-      CASE_KICKSTART(9)
-   default:
+   }
+   if(config.kickstart<0 || config.kickstart>=KICK_MAX)
+   {
       printf("Error: index %d -> kickstart is not loaded\n",config.kickstart);
       f_umount(Path);
       return(2);
    }
+   kickstart_pointer=&config.kickstart_file[config.kickstart][0];
    if(config.kickstart!=0)
    {
       ret=f_open(&fil,kickstart_pointer, FA_OPEN_EXISTING | FA_READ);
@@ -185,7 +240,7 @@ void dumphex(const char *label, const uint8_t *data, size_t size)
 }
 int load_romext(void)
 {
-   //#define DUMP_ROMEXT
+//#define DUMP_ROMEXT
 #define MAP_ROMEXT
 #ifdef MAP_ROMEXT
    static FIL fil;      /* File object */
@@ -204,29 +259,18 @@ int load_romext(void)
       goto retry;
    }
    char *ext_kickstart_pointer=0;
-   switch(config.ext_kickstart)
+   if(config.ext_kickstart==0)
    {
-   case 0:
       f_umount(Path);
       return(2);
-      break;
-#define CASE_EXT_KICKSTART(x) case x:\
-      ext_kickstart_pointer=&config.ext_kickstart ## x[0];\
-      break;
-      CASE_EXT_KICKSTART(1)
-      CASE_EXT_KICKSTART(2)
-      CASE_EXT_KICKSTART(3)
-      CASE_EXT_KICKSTART(4)
-      CASE_EXT_KICKSTART(5)
-      CASE_EXT_KICKSTART(6)
-      CASE_EXT_KICKSTART(7)
-      CASE_EXT_KICKSTART(8)
-      CASE_EXT_KICKSTART(9)
-   default:
+   }
+   if(config.ext_kickstart<0 || config.ext_kickstart>=KICK_MAX)
+   {
       printf("Error: index %d -> extended kickstart is not loaded\n",config.kickstart);
       f_umount(Path);
       return(2);
    }
+   ext_kickstart_pointer=&config.ext_kickstart_file[config.ext_kickstart][0];
    if(config.ext_kickstart!=0)
    {
       ret=f_open(&fil,ext_kickstart_pointer, FA_OPEN_EXISTING | FA_READ);
@@ -261,13 +305,18 @@ void cpu_emulator_reset(void)
 {
 //   mux.nbr_arm=0;
    CPLD_RESET_ARM(0);
-//   usleep(1000);
-//   CPLD_RESET_ARM(1);
+
+   DiscreteSet(REG0, FPGA_RESET);
+   usleep(1000);
+   DiscreteClear(REG0, FPGA_RESET);
+   usleep(1000);
+   CPLD_RESET_ARM(1);
 //   printf("Resetting...\n");
 }
 
 void hard_reboot(void)
 {
+   printf("[Core0] hard_reboot\n");
    usleep(10000);
    //   cpu_emulator_reset();
    CPLD_RESET_ARM(0);
@@ -298,14 +347,34 @@ int emulator_thread(struct pt *pt)
       {
          uint32_t addr=shared->write_rtg_addr;
          uint32_t data=shared->write_rtg_data;
+#ifdef PROFILE_EMU_ACK
+         XTime _t0; XTime_GetTime(&_t0);
+#endif
+#ifdef PROFILE_HANDLER
+         XTime _h0; XTime_GetTime(&_h0);
+#endif
          write_rtg_register(addr,data);
+#ifdef PROFILE_HANDLER
+         { XTime _h1; XTime_GetTime(&_h1); ph_report(PH_RTG, _h1-_h0); }
+#endif
          dsb();
          shared->write_rtg=0;
+#ifdef PROFILE_EMU_ACK
+         { XTime _t1; XTime_GetTime(&_t1);
+           emu_ack_report(_t1 - _t0); }
+#endif
       }
       else if(shared->read_rtg==1)
       {
          uint32_t addr=shared->read_rtg_addr;
-         uint32_t data=read_rtg_register(addr);
+         uint32_t data;
+#ifdef PROFILE_HANDLER
+         XTime _h0; XTime_GetTime(&_h0);
+#endif
+         data=read_rtg_register(addr);
+#ifdef PROFILE_HANDLER
+         { XTime _h1; XTime_GetTime(&_h1); ph_report(PH_RTG, _h1-_h0); }
+#endif
          shared->read_rtg_data=data;
          dsb();
          shared->read_rtg=0;
@@ -315,7 +384,13 @@ int emulator_thread(struct pt *pt)
          int type=shared->write_scsi_type;
          uint32_t addr=shared->write_scsi_addr;
          uint32_t data=shared->write_scsi_data;
+#ifdef PROFILE_HANDLER
+         XTime _h0; XTime_GetTime(&_h0);
+#endif
          handle_piscsi_reg_write(addr,data,type);
+#ifdef PROFILE_HANDLER
+         { XTime _h1; XTime_GetTime(&_h1); ph_report(PH_SCSI, _h1-_h0); }
+#endif
          dsb();
          shared->write_scsi=0;
 //         shared->write_scsi_in_progress=1;
@@ -327,7 +402,13 @@ int emulator_thread(struct pt *pt)
       {
          int type=shared->read_scsi_type;
          uint32_t addr=shared->read_scsi_addr;
+#ifdef PROFILE_HANDLER
+         XTime _h0; XTime_GetTime(&_h0);
+#endif
          shared->read_scsi_data=handle_piscsi_read(addr,type);
+#ifdef PROFILE_HANDLER
+         { XTime _h1; XTime_GetTime(&_h1); ph_report(PH_SCSI, _h1-_h0); }
+#endif
          dsb();
          shared->read_scsi=0;
       }
@@ -350,6 +431,16 @@ int emulator_thread(struct pt *pt)
       }
       else if(shared->reset_emulator==1)
       {
+         /* TEMPORARY: count these and say what they cost. cpu_emulator_reset() pulls CPLD_RESET_ARM
+          * down, which resets the whole PS - that is why a guest reset shows up as "reason 0x46
+          * (POR)" at startup with no Core 0 crash line anywhere. If this counter climbs, the guest
+          * is asking for resets and the loop is on its side, not ours. */
+         {
+            static uint32_t n_reset_req;
+            printf("[Core0] RESET-REQ #%lu: CPLD_RESET_ARM down, the PS restarts from the top\n",
+                   (unsigned long)++n_reset_req);
+            usleep(20000);   /* let the line leave the UART before the reset follows it */
+         }
          cpu_emulator_reset();
          dsb();
          shared->reset_emulator=0;
@@ -379,8 +470,17 @@ int emulator_reset_thread(struct pt *pt)
       {
 //         piscsi_shutdown();
          printf("[Core0] Reset active (DOWN)...\n");
+         /* TEMPORARY: 20 ms so the line above actually leaves the UART before the ARM is pulled down.
+          * The reset used to follow it by 1 ms and a console line takes ~2 ms at 115200, so the one
+          * piece of evidence we need could die half-written. */
+         usleep(20000);
          reset_init();
+         CPLD_RESET_ARM(0);
+         DiscreteSet(REG0, FPGA_RESET);
+         usleep(1000);
          CPLD_RESET_ARM(1);
+         DiscreteClear(REG0, FPGA_RESET);
+
          int reset_time_counter=0;
          int reset_time_counter_max=60*4; // 4 seconds
          int long_reset=0;
@@ -428,20 +528,11 @@ int emulator_reset_thread(struct pt *pt)
                }
             }
          }
-//         printf("[Core0] Reset inactive (UP)...\n");
-//         hard_reboot();
-//         piscsi_refresh_drives();
-//         printf("[PISCSI] Refreshed drives\n");
-         CPLD_RESET_ARM(0);
          video_reset();
          audio_reset();
-         usleep(100000);
          ethernet_init();
 
-         DiscreteSet(REG0, FPGA_RESET);
-         usleep(1000);
-         CPLD_RESET_ARM(1);
-         DiscreteClear(REG0, FPGA_RESET);
+         usleep(100000);
 //         read_reset=0;
 
       }

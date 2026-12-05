@@ -20,27 +20,19 @@
 #include "lwip.h"
 #include "lwip/dns.h"
 
-#ifdef USE_RTOS
-#define THREAD_STACKSIZE 1024
-#define DEFAULT_THREAD_PRIO 2
-#include "FreeRTOS.h"
-#include "task.h"
-#include "lwip/sys.h"
-#endif
-
 DOWNLOAD_DATA download_data;
 
 void print_error(err_t err);
 void hdmi_tick(int clean);
 void print_hdmi_ln(int xpos, char *message, int line_inc);
-#ifndef USE_RTOS
 void txrx_loop(void);
+#include "fonts.h" // define sFONT struct
+extern sFONT *Font;
 
 void lwip_run(void)
 {
    txrx_loop();
 }
-#endif
 char url[500];
 char accept[40];
 char domain_name[300];
@@ -65,6 +57,7 @@ extern server_t server;
 
 #include "lwip/dns.h"
 char version_string[5000];
+static uint32_t version_recv_len=0;   // how much of version.txt has been received
 char version_string_export[50];
 char version_scsirom_string_export[50];
 char version_jed_string_export[50];
@@ -75,7 +68,6 @@ volatile int TcpSlowTmrFlag = 0;
 void dhcp_fine_tmr();
 void dhcp_coarse_tmr();
 #define PLATFORM_EMAC_BASEADDR XPAR_XEMACPS_0_BASEADDR
-#ifndef USE_RTOS
 volatile int dhcp_timoutcntr = 24;
 #define INTC_DEVICE_ID         XPAR_SCUGIC_SINGLE_DEVICE_ID
 #define TIMER_DEVICE_ID        XPAR_SCUTIMER_DEVICE_ID
@@ -83,7 +75,6 @@ volatile int dhcp_timoutcntr = 24;
 #define INTC_DIST_BASE_ADDR    XPAR_SCUGIC_0_DIST_BASEADDR
 #define TIMER_IRPT_INTR        XPAR_SCUTIMER_INTR
 #define RESET_RX_CNTR_LIMIT    400
-#endif
 
 #define HTTP_PORT 80
 #define HTTPS_PORT 443
@@ -104,7 +95,6 @@ void printAppHeader(int port)
    print_hdmi_ln(0,message,1);
    printf("%s\n",message);
 }
-#ifndef USE_RTOS
 uint32_t miliseconds=0;
 u32_t sys_now(void)
 {
@@ -312,98 +302,13 @@ int z3660_lwip_connect(void)
    snprintf(ip_address,20,ipaddr_ntoa(&netif->ip_addr));
    char message[100];
    sprintf(message,"IP Address : %s", ip_address);
+   Font->TextColor=0x0000FFFF; // cyan color
    print_hdmi_ln(0,message,1);
-   printf("%s\n",message);
+   Font->TextColor=0x00FFFFFF; // white color, the default color
+   printf("\e[36m%s\e[0m\n",message); // cyan on the serial console too
    return(1);
 }
 #define TIMEOUTS_USTEPS 100 // 10 us steps
-#else //USE_RTOS
-extern uint8_t EmacPsMAC[6];
-void print_ip(char *msg, ip_addr_t *ip)
-{
-   printf(msg);
-   printf("%d.%d.%d.%d\n\r", ip4_addr1(ip), ip4_addr2(ip),
-         ip4_addr3(ip), ip4_addr4(ip));
-}
-void print_ip_settings(ip_addr_t *ip, ip_addr_t *mask, ip_addr_t *gw)
-{
-   print_ip("Board IP: ", ip);
-   print_ip("Netmask : ", mask);
-   print_ip("Gateway : ", gw);
-}
-void network_thread(void *p)
-{
-   /* the mac address of the board. this should be unique per board */
-   ip_addr_t ipaddr, netmask, gw;
-   int mscnt = 0;
-
-   netif = &server_netif;
-
-   ipaddr.addr = 0;
-   gw.addr = 0;
-   netmask.addr = 0;
-   printf("Starting network_thread\n");
-
-   /* Add network interface to the netif_list, and set it as default */
-   if (!xemac_add(netif, &ipaddr, &netmask, &gw, EmacPsMAC,
-         PLATFORM_EMAC_BASEADDR)) {
-      printf("Error adding N/W interface\n");
-      return;
-   }
-
-   printf("Mac address: %02X:%02X:%02X:%02X:%02X:%02X\n",
-         EmacPsMAC[0],EmacPsMAC[1],EmacPsMAC[2],
-         EmacPsMAC[3],EmacPsMAC[4],EmacPsMAC[5]);
-
-   netif_set_default(netif);
-
-   /* specify that the network if is up */
-   netif_set_up(netif);
-
-   /* start packet receive thread - required for lwIP operation */
-   sys_thread_new("xemacif_input_thread", (void(*)(void*))xemacif_input_thread, netif,
-         THREAD_STACKSIZE,
-         DEFAULT_THREAD_PRIO+2);
-
-   dhcp_start(netif);
-   while (1) {
-      vTaskDelay(DHCP_FINE_TIMER_MSECS / portTICK_RATE_MS);
-      dhcp_fine_tmr();
-      mscnt += DHCP_FINE_TIMER_MSECS;
-      if (mscnt >= DHCP_COARSE_TIMER_SECS*1000) {
-         dhcp_coarse_tmr();
-         mscnt = 0;
-      }
-   }
-   return;
-}
-
-int z3660_lwip_connect(void)
-{
-   int mscnt = 0;
-   printf("Starting lwip_init\n");
-   lwip_init();
-   printf("Finished lwip_init\n");
-   sys_thread_new("NW_THRD", network_thread, NULL,
-         THREAD_STACKSIZE,
-         DEFAULT_THREAD_PRIO);
-   while (1) {
-      vTaskDelay(DHCP_FINE_TIMER_MSECS / portTICK_RATE_MS);
-      if (server_netif.ip_addr.addr) {
-         printf("DHCP request success\n");
-         print_ip_settings(&(server_netif.ip_addr), &(server_netif.netmask), &(server_netif.gw));
-         return(1);
-      }
-      mscnt += DHCP_FINE_TIMER_MSECS;
-      if (mscnt >= DHCP_COARSE_TIMER_SECS * 2000) {
-         printf("ERROR: DHCP request timed out\n");
-         return(0);
-      }
-   }
-   return(0);
-}
-#define TIMEOUTS_USTEPS 100000 // 100000 us (10ms) steps
-#endif
 #define TIMEOUTS 5   // 5 seconds
 #define TIMEOUTS_TOTAL_US ((TIMEOUTS*1000000L)/TIMEOUTS_USTEPS)
 #define TIMEOUTS_1S_US ((1*1000000L)/TIMEOUTS_USTEPS)
@@ -413,6 +318,8 @@ int z3660_lwip_get(char * file, int alfa, void* callback,long int timeout, int g
    conn_settings.use_proxy = 0;
    conn_settings.headers_done_fn = RecvHttpHeaderCallback;
    conn_settings.result_fn = HttpClientResultCallback;
+   version_recv_len=0;
+   version_string[0]=0;
    download_data.IncomingBytes = 0;
    download_data.PacketCnt = 0;
    err_t error;
@@ -455,15 +362,11 @@ int z3660_lwip_get(char * file, int alfa, void* callback,long int timeout, int g
       while((received==0) && (timeout_temp>0))
       {
          timeout_temp--;
-#ifndef USE_RTOS
          txrx_loop(); // it executes at a rate of 250 and 500 ms
          if((timeout_temp%TIMEOUTS_1S_US)==0)
             hdmi_tick(0); // 0 = roll the bar
          xc3_usleep(TIMEOUTS_USTEPS);
-#else
-         vTaskDelay(1000/portTICK_PERIOD_MS);//
-         hdmi_tick(0); // 0 = roll the bar
-#endif
+
       }
       if((received==0) && (timeout_temp==0))
       {
@@ -527,12 +430,14 @@ getjson:
    download_data.IncomingBytes = 0;
    download_data.PacketCnt = 0;
    received=0;
-   conn_settings.result_fn = HttpClientResultBOOTjsonCallback;
+   conn_settings.result_fn = HttpClientResultCallback;
 
    google_dnsserver.addr=0x08080808;
    dns_setserver(0, &google_dnsserver);
+   // The blob is requested with "Accept: application/vnd.github.raw", so the body
+   // is the raw file: receive it until filesize is reached and close there.
    error = httpc_get_file_dns(domain_name, PORT, url, accept, &conn_settings,
-         RecvBOOTbinjsonCallback, NULL, &connection);
+         RecvBOOTbinCallback, NULL, &connection);
    timeout_temp=timeout;
    timeout_init=timeout;
    if(error==ERR_OK)
@@ -540,15 +445,11 @@ getjson:
       while((received==0) && (timeout_temp>0))
       {
          timeout_temp--;
-#ifndef USE_RTOS
          txrx_loop(); // it executes at a rate of 250 and 500 ms
          if((timeout_temp%TIMEOUTS_1S_US)==0)
             hdmi_tick(0); // 0 = roll the bar
          xc3_usleep(TIMEOUTS_USTEPS);
-#else
-         vTaskDelay(1000/portTICK_PERIOD_MS);
-         hdmi_tick(0); // 0 = roll the bar
-#endif
+
       }
       if((received==0) && (timeout_temp==0))
       {
@@ -631,81 +532,146 @@ void HttpClientResultCallback (void *arg, httpc_result_t httpc_result, u32_t rx_
    printf("received number of bytes: %u\n", rx_content_len);
 }
 
+// GitHub returns the file base64 encoded inside the "content" string of the
+// blob JSON ("content": "<base64>"), split in lines of 60 characters. This
+// parser decodes it straight from the received stream, so what ends up in
+// DATA is the raw file (BOOT.BIN). Blanks between the colon and the data are
+// accepted, as the JSON is pretty printed.
 typedef struct {
-    uint32_t chunk_size;      // tamaño actual del chunk
-    uint32_t chunk_read;      // bytes leídos del chunk actual
-    uint8_t state;            // 0=leer tamaño,1=leer chunk,2=leer \r\n final,3=fin
-} chunked_parser_t;
-chunked_parser_t CP;
+    uint8_t quad[4];    // pending base64 characters
+    uint8_t quad_cnt;
+    uint8_t in_string;  // 1 while inside the "content" JSON string
+    uint8_t escaped;    // previous character was a backslash
+    uint8_t key_match;  // characters of "content": already matched
+    uint8_t after_key;  // key matched, waiting for the value to open
+} blob_json_parser_t;
+blob_json_parser_t BJSON;
 
-void chunked_parser_init(chunked_parser_t *p) {
-    p->chunk_size = 0;
-    p->chunk_read = 0;
-    p->state = 0;
+void blob_json_parser_init(blob_json_parser_t *p)
+{
+   p->quad_cnt = 0;
+   p->in_string = 0;
+   p->escaped = 0;
+   p->key_match = 0;
+   p->after_key = 0;
 }
 
-long int chunked_parser_feed(chunked_parser_t *p, const uint8_t *input, long int input_len, uint8_t *outbuf) {
-    long int in_pos = 0;
-    long int out_pos = 0;
+static int8_t base64_value(char c)
+{
+   if(c>='A' && c<='Z') return(c-'A');
+   if(c>='a' && c<='z') return(c-'a'+26);
+   if(c>='0' && c<='9') return(c-'0'+52);
+   if(c=='+') return(62);
+   if(c=='/') return(63);
+   return(-1);
+}
 
-    while (in_pos < input_len) {
-        if (p->state == 0) {
-            // Read a line with the chunk size in hexadecimal (finished with \r\n)
-            static char size_line[32];
-            static long int size_line_pos = 0;
+// Returns the number of decoded bytes appended to outbuf, or -1 if the
+// buffer would overflow.
+long int blob_json_feed(blob_json_parser_t *p, const uint8_t *input, long int input_len, uint8_t *outbuf, long int outbuf_len)
+{
+   static const char content_key[] = "\"content\":";
+   long int out_pos = 0;
 
-            while (in_pos < input_len) {
-                char c = input[in_pos++];
-                if (c == '\r') continue; // ignore \r
-                if (c == '\n') {
-                    size_line[size_line_pos] = 0;
-                    p->chunk_size = (uint32_t)strtoul(size_line, NULL, 16);
-                    size_line_pos = 0;
-                    if (p->chunk_size == 0) {
-                        p->state = 3; // end
-                        return out_pos;
-                    }
-                    p->chunk_read = 0;
-                    p->state = 1; // read chunk
-                    break;
-                }
-                if (size_line_pos < (int)(sizeof(size_line) - 1)) {
-                    size_line[size_line_pos++] = c;
-                } else {
-                    return -1; // line too long
-                }
-            }
-        } else if (p->state == 1) {
-            // Read chunk bytes
-            int32_t to_read = p->chunk_size - p->chunk_read;
-            int32_t can_read = input_len - in_pos;
-            if (can_read > to_read) can_read = to_read;
+   for(long int i=0;i<input_len;i++)
+   {
+      char c=(char)input[i];
 
-            memcpy(outbuf + out_pos, input + in_pos, can_read);
-            out_pos += can_read;
-            in_pos += can_read;
-            p->chunk_read += can_read;
+      if(p->in_string==0)
+      {
+         if(p->after_key)
+         {
+            if(c=='"') // between the colon and this quote there are only JSON blanks
+            {
+               p->after_key=0;
+               p->in_string=1;
+            }
+            continue;
+         }
+         if(p->escaped)
+         {
+            p->escaped=0; // the key is only matched on literal characters
+            continue;
+         }
+         if(c=='\\')
+         {
+            p->escaped=1;
+            continue;
+         }
+         if(c==content_key[p->key_match])
+         {
+            p->key_match++;
+            if(content_key[p->key_match]==0) // "content": matched, the value comes next
+            {
+               p->key_match=0;
+               p->after_key=1;
+            }
+         }
+         else
+         {
+            // the key may be indented, so skip the blanks before it and restart the match
+            p->key_match=(c==content_key[0])?1:0;
+         }
+         continue;
+      }
 
-            if (p->chunk_read == p->chunk_size) {
-                p->state = 2; // read final \r\n
-            }
-        } else if (p->state == 2) {
-            // Read final chunk \r\n
-            if (input[in_pos] == '\r') {
-                in_pos++;
-            }
-            if (in_pos < input_len && input[in_pos] == '\n') {
-                in_pos++;
-                p->state = 0; // next chunk
-            } else {
-                return -1; // invalid format
-            }
-        } else if (p->state == 3) {
-            // fin
-            break;
-        }
-    }
-    return out_pos;
+      if(p->escaped)
+      {
+         p->escaped=0;
+         continue;
+      }
+      if(c=='\\')
+      {
+         p->escaped=1;
+         continue;
+      }
+      if(c=='"')
+      {
+         p->in_string=0;
+         continue;
+      }
+
+      int8_t v=base64_value(c);
+      if(v<0)
+         continue; // JSON pretty printing: spaces, \n and \t between the lines
+
+      p->quad[p->quad_cnt++]=(uint8_t)v;
+      if(p->quad_cnt==4)
+      {
+         if(out_pos+3>outbuf_len)
+            return(-1);
+         outbuf[out_pos++]=(uint8_t)((p->quad[0]<<2)|(p->quad[1]>>4));
+         outbuf[out_pos++]=(uint8_t)((p->quad[1]<<4)|(p->quad[2]>>2));
+         outbuf[out_pos++]=(uint8_t)((p->quad[2]<<6)|p->quad[3]);
+         p->quad_cnt=0;
+      }
+   }
+   return(out_pos);
+}
+
+// Flushes the last (padded) base64 group once the JSON string has been closed.
+long int blob_json_feed_flush(blob_json_parser_t *p, uint8_t *outbuf, long int outbuf_len)
+{
+   long int out_pos=0;
+
+   if(p->in_string==0 && p->escaped==0 && p->quad_cnt>=2)
+   {
+      if(p->quad_cnt==2)
+      {
+         if(out_pos+1>outbuf_len)
+            return(-1);
+         outbuf[out_pos++]=(uint8_t)((p->quad[0]<<2)|(p->quad[1]>>4));
+      }
+      else // 3 characters left -> 2 bytes
+      {
+         if(out_pos+2>outbuf_len)
+            return(-1);
+         outbuf[out_pos++]=(uint8_t)((p->quad[0]<<2)|(p->quad[1]>>4));
+         outbuf[out_pos++]=(uint8_t)((p->quad[1]<<4)|(p->quad[2]>>2));
+      }
+   }
+   p->quad_cnt=0;
+   return(out_pos);
 }
 
 void HttpClientResultBOOTjsonCallback (void *arg, httpc_result_t httpc_result, u32_t rx_content_len, u32_t srv_res, err_t err) {
@@ -713,44 +679,26 @@ void HttpClientResultBOOTjsonCallback (void *arg, httpc_result_t httpc_result, u
    (void)httpc_result;
    (void)srv_res;
    (void)err;
-   if (rx_content_len >= download_data.filesize) {
-      printf("\nIncoming bytes (%ld) >= filesize (%ld)\n", download_data.IncomingBytes, download_data.filesize);
+   if(rx_content_len >= download_data.filesize && download_data.filesize>0)
+   {
+      // The received body is the blob JSON, so it is always bigger than the
+      // file it carries ("content" is base64, plus the JSON framing).
+      printf("\nIncoming bytes (%ld) filesize (%ld)\n", download_data.IncomingBytes, download_data.filesize);
       uint8_t *DATA2=malloc(download_data.filesize);
-      chunked_parser_init(&CP);
-      long int ret = chunked_parser_feed(&CP, DATA, download_data.IncomingBytes, DATA2);
+      blob_json_parser_init(&BJSON);
+      long int ret=blob_json_feed(&BJSON,DATA,download_data.IncomingBytes,DATA2,download_data.filesize);
+      if(ret>=0)
+         ret+=blob_json_feed_flush(&BJSON,DATA2+ret,download_data.filesize-ret);
+      printf("JSON base64 decoded %ld bytes of %ld\n",ret,download_data.filesize);
       if(ret!=(int32_t)download_data.filesize)
-         printf("ret != download_data.filesize %ld != %ld\n",ret,download_data.filesize);
-/*
-      uint32_t offset=0,index=0;
-      for(long int i=0,k=0;i<download_data.filesize;i++,k++)
       {
-         if(k==offset)
-         {
-            k=0;
-            if(DATA[i+index]=='\r') index++;
-            if(DATA[i+index]=='\n') index++;
-            if(DATA[i+index]=='\r') index++;
-            if(DATA[i+index]=='\n') index++;
-            offset=0;
-            while(DATA[i+index]!='\r' && DATA[i+index]!='\n')
-            {
-               if(DATA[i+index]>='0' && DATA[i+index]<='9')
-                  offset=(offset<<4)+(uint32_t)(DATA[i+index]-'0');
-               else if(DATA[i+index]>='A' && DATA[i+index]<='F')
-                  offset=(offset<<4)+(uint32_t)(DATA[i+index]-'A'+10);
-               else if(DATA[i+index]>='a' && DATA[i+index]<='f')
-                  offset=(offset<<4)+(uint32_t)(DATA[i+index]-'a'+10);
-               index++;
-            }
-            if(DATA[i+index]=='\r') index++;
-            if(DATA[i+index]=='\n') index++;
-            if(DATA[i+index]=='\r') index++;
-            if(DATA[i+index]=='\n') index++;
-//               printf("offset %08lX\n",offset);
-         }
-         DATA2[i]=DATA[i+index];
+         printf("ret != download_data.filesize %ld != %ld\n",ret,download_data.filesize);
+         free(DATA2);
+         download_data.IncomingBytes = 0;
+         download_data.PacketCnt = 0;
+         received=1;
+         return;
       }
-*/
       memcpy(DATA,DATA2,download_data.filesize);
       free(DATA2);
 
@@ -758,8 +706,9 @@ void HttpClientResultBOOTjsonCallback (void *arg, httpc_result_t httpc_result, u
       download_data.PacketCnt = 0;
       received=1;
    }
-
 }
+
+
 void print_error(err_t err)
 {
    switch(err)
@@ -819,6 +768,99 @@ void print_error(err_t err)
 }
 
 uint8_t *DATA;
+
+// lwIP's http_client does not decode "Transfer-Encoding: chunked" (there is no
+// chunk handling in http_client.c), so the body arrives with its framing:
+
+//   8000\r\n<32768 bytes>\r\n8000\r\n<32768 bytes>\r\n...\r\n0\r\n\r\n
+
+// GitHub answers the blob request that way, so the receiver has to strip the
+// framing or the file ends up shifted (the checksum can never match).
+typedef struct {
+   uint8_t  state;       // 0=size line, 1=chunk data, 2=CRLF after a chunk, 3=done
+   uint8_t  size_len;
+   char     size_line[16];
+   uint32_t chunk_left;  // bytes still to read from the current chunk
+} chunk_dec_t;
+static chunk_dec_t chunk_dec;
+static uint8_t chunked_body;  // 1 when the current answer is chunked
+
+static void chunk_dec_reset(uint8_t chunked)
+{
+   chunk_dec.state=0;
+   chunk_dec.size_len=0;
+   chunk_dec.chunk_left=0;
+   chunked_body=chunked;
+}
+
+// Looks like the start of a chunk header ("<hex size>\r\n")?
+static int looks_chunked(const uint8_t *b, uint32_t len)
+{
+   uint32_t n=0;
+   if(len<3) return(0);
+   while(n<8 && n<len && ((b[n]>='0' && b[n]<='9') ||
+                          (b[n]>='a' && b[n]<='f') ||
+                          (b[n]>='A' && b[n]<='F')))
+      n++;
+   if(n==0) return(0);
+   return((n+1<len) && b[n]=='\r' && b[n+1]=='\n');
+}
+
+// Decodes the byte range [in,in+in_len) into out (cap out_cap), returns the
+// number of decoded bytes written. Sets dec->state to 3 at the last chunk.
+static uint32_t chunk_dec_feed(chunk_dec_t *d, const uint8_t *in, uint32_t in_len,
+                              uint8_t *out, uint32_t out_cap)
+{
+   uint32_t i=0, w=0;
+
+   while(i<in_len)
+   {
+      if(d->state==0) // chunk size line, terminated by \n
+      {
+         char c=(char)in[i++];
+         if(c=='\r') continue;
+         if(c=='\n')
+         {
+            d->size_line[d->size_len]=0;
+            d->chunk_left=(uint32_t)strtoul(d->size_line,NULL,16);
+            d->size_len=0;
+            if(d->chunk_left==0)
+            {
+               d->state=3;
+               break;
+            }
+            d->state=1;
+            continue;
+         }
+         if(d->size_len<sizeof(d->size_line)-1)
+            d->size_line[d->size_len++]=c;
+         continue;
+      }
+      if(d->state==1) // chunk data
+      {
+         uint32_t n=in_len-i;
+         if(n>d->chunk_left) n=d->chunk_left;
+         if(n>out_cap-w) n=out_cap-w;
+         if(n==0) break; // no room left: the caller stops the transfer
+         memcpy(out+w,in+i,n);
+         w+=n; i+=n;
+         d->chunk_left-=n;
+         if(d->chunk_left==0) d->state=2;
+         continue;
+      }
+      if(d->state==2) // CRLF after the chunk data
+      {
+         char c=(char)in[i++];
+         if(c=='\r') continue;
+         if(c=='\n') d->state=0;
+         else d->state=0; // tolerate a missing CRLF
+         continue;
+      }
+      break; // state 3: done
+   }
+   return(w);
+}
+
 err_t genericRecvCallback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p, err_t err, uint32_t filesize) {
    (void)arg;
    if(err!=ERR_OK) print_error(err);
@@ -826,12 +868,51 @@ err_t genericRecvCallback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p, err
       printf("pbuf==NULL TCP packet has arrived\n");
    } else {
       timeout_temp=timeout_init;
-#ifdef USE_RTOS
       hdmi_tick(0); // 0 = roll the bar
-#endif
-      memcpy(&DATA[download_data.IncomingBytes], p->payload, p->len);
-      download_data.IncomingBytes = download_data.IncomingBytes + p->len;
+      // First packet of a transfer: is the body chunked? (GitHub answers the
+      // blob request with "Transfer-Encoding: chunked", which lwIP does not
+      // decode, so the framing has to be stripped here.)
+      if(download_data.PacketCnt==0 && download_data.IncomingBytes==0)
+         chunk_dec_reset(looks_chunked((const uint8_t *)p->payload,p->len));
+      // Never copy past the end of the file, and walk the whole pbuf chain.
+      {
+         struct pbuf *q;
+         uint32_t room=filesize-download_data.IncomingBytes;
+         for(q=p;q!=NULL && room>0;q=q->next)
+         {
+            if(chunked_body)
+            {
+               uint32_t w=chunk_dec_feed(&chunk_dec,(const uint8_t *)q->payload,q->len,
+                                         &DATA[download_data.IncomingBytes],room);
+               download_data.IncomingBytes+=w;
+               room-=w;
+            }
+            else
+            {
+               uint32_t n=q->len;
+               if(n>room) n=room;
+               memcpy(&DATA[download_data.IncomingBytes], q->payload, n);
+               download_data.IncomingBytes+=n;
+               room-=n;
+            }
+         }
+      }
       download_data.PacketCnt++;
+
+      // If GitHub answers with an error document instead of the file, say so:
+      // the unauthenticated API quota (60 requests/hour) is easy to exhaust.
+      if(download_data.PacketCnt==1)
+      {
+         if(strstr((char *)DATA,"rate limit")!=NULL || strstr((char *)DATA,"\"message\"")!=NULL)
+         {
+            printf("\nGitHub API error: %.160s\n",(char *)DATA);
+            download_data.IncomingBytes = 0;
+            download_data.PacketCnt = 0;
+            received=1;
+            return altcp_close(tpcb);
+         }
+      }
+
       if(download_data.PacketCnt%2==0 || download_data.IncomingBytes>filesize-5000)
          printf("Total length %ld bytes     \r", download_data.IncomingBytes);
 
@@ -856,17 +937,31 @@ err_t RecvBOOTbinjsonCallback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p,
       printf("pbuf==NULL TCP packet has arrived\n");
    } else {
       timeout_temp=timeout_init;
-#ifdef USE_RTOS
       hdmi_tick(0); // 0 = roll the bar
-#endif
       memcpy(&DATA[download_data.IncomingBytes], p->payload, p->len);
       download_data.IncomingBytes = download_data.IncomingBytes + p->len;
       download_data.PacketCnt++;
-//      if(download_data.PacketCnt%2==0 || download_data.IncomingBytes>download_data.filesize-5000)
-         printf("Total length %ld bytes     \r", download_data.IncomingBytes);
+      if(download_data.PacketCnt==1) // remember where the base64 payload starts
+      {
+         char *content=strstr((char *)DATA,"\"content\":");
+         download_data.json_header_len=(content==NULL)?download_data.IncomingBytes
+                                                      :(uint32_t)(content-(char *)DATA);
+         printf("\n");
+      }
+      printf("Total length %ld bytes     \r", download_data.IncomingBytes);
 
       altcp_recved(tpcb, p->tot_len);
       pbuf_free(p);
+
+      if(download_data.IncomingBytes>=download_data.max_json_len)
+      {
+         printf("\nReceived %ld bytes, bigger than the buffer (%ld)\n",
+                download_data.IncomingBytes,download_data.max_json_len);
+         download_data.IncomingBytes = 0;
+         download_data.PacketCnt = 0;
+         received=1;
+         return altcp_close(tpcb);
+      }
       // continue to download the rest of data. Finish on timeout
    }
    return ERR_OK;
@@ -882,21 +977,61 @@ err_t RecvJedCallback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p, err_t e
 }
 
 uint32_t hextoi(char *str);
+
+// version.txt is a tiny text file, but it may arrive split over several pbufs.
+// Accumulate the whole body and parse it only once the last field shows up,
+// otherwise "length=" or "checksum32=" can be read from a truncated buffer.
 err_t genericRecvVersionCallback(uint32_t *filesize,uint32_t *checksum32,char *ver_string_export,void *arg, struct altcp_pcb *tpcb, struct pbuf *p, err_t err) {
    (void)arg;
    if(err!=ERR_OK) print_error(err);
    if (p == NULL) {
       printf("pbuf==NULL TCP packet has arrived\n");
    } else {
-//      printf("Packet received\n");
       timeout_temp=timeout_init;
-#ifdef USE_RTOS
       hdmi_tick(0); // 0 = roll the bar
-#endif
-      memcpy(&version_string, p->payload, p->len);
-      char *version=strstr(version_string,"version=");
-      if(version!=NULL && version==version_string) // version is in the downloaded text, and also is the first work
+
+      // Always append: the answer may arrive in several independent pbufs
+      // (each one with tot_len==len), so overwriting from byte 0 would lose
+      // the beginning of the text and "version=" would no longer be the first
+      // word. This used to corrupt the parse for version.txt.
       {
+         struct pbuf *q;
+         uint32_t off=0;
+         for(q=p;q!=NULL && version_recv_len+off<sizeof(version_string)-1;q=q->next)
+         {
+            uint32_t n=q->len;
+            if(version_recv_len+off+n>sizeof(version_string)-1)
+               n=sizeof(version_string)-1-(version_recv_len+off);
+            memcpy(&version_string[version_recv_len+off], q->payload, n);
+            off+=n;
+         }
+         version_recv_len+=off;
+      }
+      version_string[version_recv_len]=0;
+
+      altcp_recved(tpcb, p->tot_len);
+      pbuf_free(p);
+
+      char *version=strstr(version_string,"version=");
+      if(version!=NULL && version==version_string) // version is in the downloaded text, and also is the first word
+      {
+         // The value of checksum32 is 8 hex digits (the server writes %08lX).
+         // The key "checksum32=" can be complete while its value is still on the
+         // way, so wait for the digits: parsing a half received value gave
+         // hextoi("B2") = 178 instead of B2346DD8.
+         char *pck=strstr(version_string,"checksum32=");
+         if(pck==NULL)
+            return ERR_OK; // still incomplete: keep accumulating
+         char *pval=pck+11;
+         int digits=0;
+         while(digits<8 &&
+               ((pval[digits]>='0' && pval[digits]<='9') ||
+                (pval[digits]>='A' && pval[digits]<='F') ||
+                (pval[digits]>='a' && pval[digits]<='f')))
+            digits++;
+         if(digits<8 && pval[digits]!='\r' && pval[digits]!='\n')
+            return ERR_OK; // value not complete yet
+
          version=version_string+8;
          char *plen=strchr(version_string,'\r');
          *plen=0;
@@ -909,18 +1044,27 @@ err_t genericRecvVersionCallback(uint32_t *filesize,uint32_t *checksum32,char *v
          *filesize=atoi(plen+7);
          printf("File size: %ld\n",*filesize);
          *pcheck='\r';
-         pcheck=strstr(version_string,"checksum32=");
+         pcheck=pck;
          char *last=strchr(pcheck,'\r');
-         *last=0;
+         if(last!=NULL) *last=0;
          *checksum32=hextoi(pcheck+11);
+         printf("Checksum-32: %lu (%08lX)\n",*checksum32,*checksum32);
 
-         altcp_recved(tpcb, p->tot_len);
-         pbuf_free(p);
+         received=1;
+      }
+      else if(strstr(version_string,"API rate limit exceeded")!=NULL ||
+              strstr(version_string,"\"message\"")!=NULL ||
+              strstr(version_string,"rate limit")!=NULL)
+      {
+         // GitHub answered with an error document (usually the unauthenticated
+         // 60 requests/hour quota). Say so instead of blaming the server.
+         printf("GitHub API error: %.160s\n",version_string);
          received=1;
       }
       else
       {
          printf("The update server may be down.\nPlease let us know about this on the z3660 discord channel.\n");
+         received=1;
       }
       return altcp_close(tpcb);
    }
@@ -943,9 +1087,7 @@ err_t genericRecvJsonCallback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p,
       printf("pbuf==NULL TCP packet has arrived\n");
    } else {
 //      printf("Packet received\n");
-#ifdef USE_RTOS
       hdmi_tick(0); // 0 = roll the bar
-#endif
       memcpy(&DATA[download_data.IncomingBytes], p->payload, p->len);
       download_data.IncomingBytes = download_data.IncomingBytes + p->len;
       char *data=strstr((char *)DATA,"_links");

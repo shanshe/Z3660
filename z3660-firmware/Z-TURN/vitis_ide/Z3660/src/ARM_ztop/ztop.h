@@ -1,7 +1,7 @@
 #ifndef _ZTOP_H_
 #define _ZTOP_H_
-#include "../rtg/gfx.h"
-#include "../rtg/fonts.h"
+#include "z3660_rtg_lib/gfx.h"
+#include "z3660_rtg_lib/fonts.h"
 
 #include "win.h"
 #include "drag.h"

@@ -1,4 +1,5 @@
 #include "slider.h"
+#include "layout.h"
 #include "tabs.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -151,31 +152,32 @@ void recalculate_coords_sliders(void)
    slider_cpufreq->x=win.x+300;
    slider_cpufreq->y=win.y+win.t+TAB_HEIGHT+10+12;
 
-   slider_bpton->x=win.x+104;
-   slider_bpton->y=win.y+win.t+TAB_HEIGHT+10+12+14;
+   slider_bpton->x=win.x+104                                     +lay_dx(TAB_MISC);
+   slider_bpton->y=win.y+win.t+TAB_HEIGHT+10+12+14              +lay_dy(TAB_MISC);
 
-   slider_bptoff->x=win.x+104;
-   slider_bptoff->y=win.y+win.t+TAB_HEIGHT+10+12+14+14+10;
+   slider_bptoff->x=win.x+104                                  +lay_dx(TAB_MISC);
+   slider_bptoff->y=win.y+win.t+TAB_HEIGHT+10+12+14+14+10      +lay_dy(TAB_MISC);
 }
 void paint_slider_cpufreq(void)
 {
    Font->BackColor=0x00A8A8A8;
    Font->TextColor=0x00000000;
    displayStringAt(Font,win.x+12+30,win.y+win.t+TAB_HEIGHT+10,(uint8_t*)"Boot Mode Selection",LEFT_MODE);
-   displayStringAt(Font,win.x+200,win.y+win.t+TAB_HEIGHT+10+12+2,(uint8_t*)"CPU Frequency",LEFT_MODE);
+   /* Labels pinned to their own slider (2 px into the row). */
+   displayStringAt(Font,win.x+200,slider_cpufreq->y+2,(uint8_t*)"CPU Frequency",LEFT_MODE);
    SLIDER(slider_cpufreq);
 }
 void paint_slider_bpton(void)
 {
    Font->BackColor=0x00A8A8A8;
    Font->TextColor=0x00000000;
-   displayStringAt(Font,win.x+18,win.y+win.t+TAB_HEIGHT+10+12+2+12,(uint8_t*)"Beeper Ton",LEFT_MODE);
+   displayStringAt(Font,win.x+18+lay_dx(TAB_MISC),slider_bpton->y,(uint8_t*)"Beeper Ton",LEFT_MODE);
    SLIDER(slider_bpton);
 }
 void paint_slider_bptoff(void)
 {
    Font->BackColor=0x00A8A8A8;
    Font->TextColor=0x00000000;
-   displayStringAt(Font,win.x+18,win.y+win.t+TAB_HEIGHT+10+12+2+12+12+12,(uint8_t*)"Beeper Toff",LEFT_MODE);
+   displayStringAt(Font,win.x+18+lay_dx(TAB_MISC),slider_bptoff->y,(uint8_t*)"Beeper Toff",LEFT_MODE);
    SLIDER(slider_bptoff);
 }

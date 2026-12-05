@@ -8,33 +8,64 @@
 #include <stdlib.h>
 #include <stdint.h>
 
-#include "zzregs.h"
-#include "../main.h"
-#include "gfx.h"
-#include "zz_video_modes.h"
-#include "../video.h"
-#include "../interrupt.h"
-#include "../ethernet.h"
-#include "../adc.h"
-#include "../ax.h"
+#include "z3660_rtg_lib/zzregs.h"
+#include "main.h"
+#include "memorymap.h"
+#include "z3660_rtg_lib/gfx.h"
+#include "z3660_rtg_lib/rtg_hal.h"
+#include "xil_cache.h"   /* Xil_L1DCacheFlushRange / Xil_L2CacheFlushRange */
+#include "z3660_rtg_lib/zz_video_modes.h"
+#include "video.h"
+#include "interrupt.h"
+#include "ethernet.h"
+#include "adc.h"
+#include "ax.h"
 #include "math.h"
-#include "../config_file.h"
-#include "../scsi/scsi.h"
-#include "../floppy/floppy.h"
-#include "../ltc2990/ltc2990.h"
-#include "../config_clk.h"
-#include "../debug_console.h"
-#include "str_zzregs.h"
-#include "../lwip.h"
-#include "../ARM_ztop/slider.h"
-#include "../usb.h"
-#include "../z3660_debug_arm.h"
-#include "../usb/ehci.h"
-#include "../pt/pt.h"
-#include "../mpg/z3660_mpeg_handler.h"
-#include "../mpg/libmpeg_arm/mpeg2dec_arm_comm_arm.h"
+#include "config_file.h"
+#include "scsi/scsi.h"
+#include "floppy/floppy.h"
+#include "ltc2990/ltc2990.h"
+#include "config_clk.h"
+#include "debug_console.h"
+#include "z3660_rtg_lib/str_zzregs.h"
+#include "lwip.h"
+#include "ARM_ztop/slider.h"
+#include "usb.h"
+#include "z3660_debug_arm.h"
+#include "usb/ehci.h"
+#include "pt/pt.h"
+
+/* --- PROFILE_ACK_REQUEST -----------------------------------------------
+ * Diagnostic: times the READ_WRITE_ACK handshake and prints a line on the
+ * serial console for every ack that takes longer than 100 us, split into
+ * SetAck / ReadReg / ClearAck. Used to measure the real cost of the bus stall
+ * the 68k suffers on every register access (rtg_thread below).
+ *
+ * It is off by default and ONLY adds printf output: it does not change any
+ * behaviour. To measure, uncomment the define below and rebuild:
+ *     make -C Z3660
+ * See NOTES_blocking_regs.md. */
+#define PROFILE_ACK_REQUEST // suggested by A4000Rebirth
+#ifdef PROFILE_ACK_REQUEST
+/* Defined in main.c; returns the CPU clock in Hz. Used to convert XTime ticks
+ * to microseconds (XTime counts at half the CPU clock). */
+uint32_t get_current_cpu_frequency(void);
+#endif
+
+#include "mpg/z3660_mpeg_handler.h"
+#include "mpg/libmpeg_arm/mpeg2dec_arm_comm_arm.h"
 #include "xtime_l.h"
 #include "usb_proxy.h"
+#include "rtg_services_fw.h"
+#include "z3660_rtg_lib/rtg_reg_dispatch.h"
+
+/* PROFILE_HANDLER: times the register handler itself (not the ACK handshake).
+ * This TU owns the implementation (PH_IMPL) so the counters and ph_report have
+ * a single definition shared with cpu_emulator.c and the audio DSP hook.
+ * See profile_handler.h and NOTES_blocking_regs.md. */
+#define PH_TYPE XTime
+#define PH_IMPL
+#include "profile_handler.h"
 
 extern arm_decoder_shared_arm_t *bridge_state_arm;
 extern uint32_t fifo_read_index;
@@ -50,19 +81,14 @@ typedef enum {
    MA_DECODE_INIT_FIFO,
    MA_DECODE_NUM_PAPARAMS
 } MA_DECODE_COMMAND;
+/*
 static const char ma_decode_command_str[MA_DECODE_NUM_PAPARAMS][30]={
       "MA_DECODE_INIT",
       "MA_DECODE_RUN",
       "MA_DECODE_CLEAR_FIFO",
       "MA_DECODE_INIT_FIFO",
 };
-unsigned long ma_fifo_get_read_index(void);
-void ma_fifo_set_write_index(unsigned long aWriteIndex);
-void ma_fifo_clear(void);
-int decode_ma_init_fifo(uint8_t* input_buffer, size_t input_buffer_size);
-int decode_ma_init(uint8_t* input_buffer, size_t input_buffer_size);
-int ma_get_hz();
-int decode_ma_samples(void* output_buffer, int max_samples);
+*/
 int delete_selected_preset(void);
 int cached_videomode=-1;
 int cached_colormode=-1;
@@ -123,9 +149,9 @@ int interrupt_enabled_ethernet = 0;
 uint32_t last_interrupt=-1;
 uint32_t current_interrupt=0;
 // audio state (ZZ9000AX)
-static int audio_buffer_collision = 0;
-static uint32_t audio_scale = 48000/50;
-static uint32_t audio_offset = 0;
+int audio_buffer_collision = 0;
+uint32_t audio_scale = 48000/50;
+uint32_t audio_offset = 0;
 int interrupt_enabled_audio = 0;
 int interrupt_enabled_audio_fake = 0;
 // audio parameters (buffer locations)
@@ -197,13 +223,28 @@ void read_preset_name(void)
 {
    if(preset_selected>=0 && preset_selected<=7)
    {
-      int j=0;
-      char c=-1;
-      while(c!=0)
+      uint32_t name_ptr = rtg_reg_get_preset_name_ptr();
+      if(name_ptr != 0 && name_ptr >= 0x08000000 && name_ptr <= 0x20000000)
       {
-         c=*(char*)(RTG_BASE+REG_ZZ_SEL_PRESET_TXT+j);
-         env_file_vars_temp[preset_selected].preset_name[j]=c;
-         j++;
+         /* The Amiga sends the ADDRESS of the name: the SEL_*_TXT windows are
+          * read-only from its side (the firmware serves them), so a strcpy
+          * there never reached us. Copy straight out of Amiga memory, as the
+          * debug channel does. */
+         strncpy(env_file_vars_temp[preset_selected].preset_name,(char*)name_ptr,SEL_TXT_MAX-1);
+         env_file_vars_temp[preset_selected].preset_name[SEL_TXT_MAX-1]=0;
+      }
+      else
+      {
+         int j=0;
+         char c=-1;
+         /* Legacy path: bounded copy of the SEL_PRESET_TXT window. */
+         while(c!=0 && j<SEL_TXT_MAX-1)
+         {
+            c=*(char*)(RTG_BASE+REG_ZZ_SEL_PRESET_TXT+j);
+            env_file_vars_temp[preset_selected].preset_name[j]=c;
+            j++;
+         }
+         env_file_vars_temp[preset_selected].preset_name[j]=0;
       }
    }
    printf("Apply PRESET %d name %s\n",preset_selected,env_file_vars_temp[preset_selected].preset_name);
@@ -212,6 +253,8 @@ ZZ_VIDEO_STATE* video_state;
 void rtg_init(void)
 {
    printf("RTG init...\n");
+   /* Register the hardware services table in the library (dispatcher). */
+   rtg_services_fw_register();
    video_state->framebuffer_pan_offset=0;
 
    ethernet_send_result = 0;
@@ -221,10 +264,10 @@ void rtg_init(void)
    interrupt_enabled_audio=0;
 
    amiga_interrupt_clear(0xFFFFFFFF);
-   audio_set_tx_buffer((uint8_t*)(RTG_BASE+AUDIO_TX_BUFFER_ADDRESS));
+   audio_set_tx_buffer((uint8_t*)(AUDIO_TX_BUFFER_ADDRESS));
 /*
-   int16_t* adata = (int16_t *)(((void*)RTG_BASE+AUDIO_TX_BUFFER_ADDRESS));
-   memset((void*)RTG_BASE+AUDIO_TX_BUFFER_ADDRESS, 0, AUDIO_TX_BUFFER_SIZE);
+   int16_t* adata = (int16_t *)(((void*)AUDIO_TX_BUFFER_ADDRESS));
+   memset((void*)AUDIO_TX_BUFFER_ADDRESS, 0, AUDIO_TX_BUFFER_SIZE);
    float f=1;
    for(int i=0;i<AUDIO_TX_BUFFER_SIZE/2;i++)
    {
@@ -246,7 +289,6 @@ void rtg_init(void)
    z3660_mpeg_handler_init();
 }
 uint32_t op_data=0;
-
 
 uint32_t eth_backlog_nag_counter_max=ETH_BACKLOG_NAG_COUNTER_MAX_060;
 #ifdef CPU_EMULATOR
@@ -458,7 +500,7 @@ void other_tasks(void)
    }
 
 }
-#define WAIT_COUNTER PT_WAIT_UNTIL(pt,task_counter>=1000000);task_counter=0
+#define WAIT_COUNTER PT_WAIT_UNTIL(pt,task_counter>=10000000);task_counter=0
 inline float __fsat(float X,float XMAX, float XMIN)
 {
    if(X<XMIN)X=XMIN;
@@ -565,11 +607,23 @@ int rtg_thread(struct pt *pt)
             }
             else if(zaddr<0x2000)
             {
-               zdata=swap32(*address);
+               /* The value must come from REG4 (published by the FPGA together with the event),
+                * not from DDR: the FPGA AXI write of this same value is not visible yet when
+                * this event is seen, so re-reading *address can fetch the previous register
+                * value. See NOTES_blocking_regs.md / PR "write landed at the previous request's
+                * position". The FPGA stores D040 byte-swapped (BS), so swap32 recovers the
+                * 68k's big-endian value exactly as *address used to. */
+               zdata=swap32(read_reg_s01(REG4));
                int add_bits=gpio&0x3;
                if(add_bits && zaddr<0x700 && zaddr>=0x800)
                   printf("write RTG regs add 0x%08lX\n",zaddr);
+#ifdef PROFILE_HANDLER
+               { XTime _ph0; XTime_GetTime(&_ph0);
+                 write_rtg_register(zaddr,zdata);
+                 { XTime _ph1; XTime_GetTime(&_ph1); ph_report(PH_RTG, _ph1-_ph0); } }
+#else
                write_rtg_register(zaddr,zdata);
+#endif
             }
             else
             {
@@ -585,24 +639,61 @@ int rtg_thread(struct pt *pt)
                         ||((gpio&0x30000000)==0x30000000)) //line
                   {
                      type=OP_TYPE_LONGWORD;
-                     zdata=swap32(*address);
+                     zdata=swap32(read_reg_s01(REG4)); // published by the FPGA, ordered with the event
                   }
                   else if((gpio&0x30000000)==0x20000000) //word
                   {
                      type=OP_TYPE_WORD;
                      zdata=swap16(*(uint16_t*)address);
+                     /* REG4 carries byte-swapped D040, whose valid half depends on the 68k's
+                      * access alignment, so only the longword path uses it. Flag it: the
+                      * driver is expected to do 32-bit register writes. */
+                     printf("WARN unaligned WORD write to reg 0x%08lX (gpio 0x%08lX, DDR 0x%04lX, REG4 0x%08lX)\n",
+                            zaddr,gpio,zdata,read_reg_s01(REG4));
                   }
                   else // byte
                   {
                      zdata=*(uint8_t*)address;
+                     printf("WARN unaligned BYTE write to reg 0x%08lX (gpio 0x%08lX, DDR 0x%02lX, REG4 0x%08lX)\n",
+                            zaddr,gpio,zdata,read_reg_s01(REG4));
                   }
 //                  printf("writex address 0x%08lX\n",zaddr);
+#ifdef PROFILE_HANDLER
+                  XTime _ph0; XTime_GetTime(&_ph0);
+#endif
+                  /* The register map is long-aligned: the low two bits of the
+                   * bus address are LANE SELECT, not part of the register number.
+                   *
+                   * A 68k write that should be a long can arrive here as a word or
+                   * a byte access (the same thing that produced "0xA7" where
+                   * STATUS at 0xA4 was meant on the SCSI read path). Left raw, the
+                   * switch below compares 0x48E or 0x48F against cases spelled
+                   * 0x48C, 0x49C, ... and matches NONE of them, so the write is
+                   * silently dropped.
+                   *
+                   * The emulator already does this - main.cpp:390 normalises with
+                   * & 0xFFFC before its switch, and that is why the same driver
+                   * works there. The 060 path never did. The SCSI READ path in
+                   * this same file does mask (handle_piscsi_read(zaddr & 0x1FFFFC,
+                   * 2)); only the write side was left unmasked.
+                   *
+                   * Mask to the register, and remember the lane bits separately so
+                   * a genuinely misaligned access can still be flagged. */
+                  uint32_t lane = zaddr & 0x3;
+                  zaddr &= 0x1FFFFC;
+                  if(lane)
+                     printf("WARN unaligned write, lane %lu, reg 0x%08lX (gpio 0x%08lX)\n",
+                            (unsigned long)lane, zaddr, gpio);
                   if(zaddr<0x400 || zaddr>=0x600)
                      handle_piscsi_reg_write(zaddr, zdata, type);
                   else
                      handle_pifloppy_reg_write(zaddr, zdata, type);
+#ifdef PROFILE_HANDLER
+                  { XTime _ph1; XTime_GetTime(&_ph1);
+                    ph_report((zaddr<0x400 || zaddr>=0x600) ? PH_SCSI : PH_FLOPPY, _ph1-_ph0); }
+#endif
                }
-#define SCSI_ROM_MAX (SCSI_NO_DMA_ADDRESS-RTG_BASE)
+#define SCSI_ROM_MAX (SCSI_NO_DMA_ADDRESS-rtg_base)
                else if(zaddr>=SCSI_ROM_MAX)
                {
                   int add_bits=gpio&0x3;
@@ -661,7 +752,13 @@ int rtg_thread(struct pt *pt)
             }
             else if(zaddr<0x2000)
             {
+#ifdef PROFILE_HANDLER
+               XTime _ph0; XTime_GetTime(&_ph0);
+#endif
                zdata=read_rtg_register(zaddr);
+#ifdef PROFILE_HANDLER
+               { XTime _ph1; XTime_GetTime(&_ph1); ph_report(PH_RTG, _ph1-_ph0); }
+#endif
 //               zdata=swap32(*address);
 /*
                int add_bits=gpio&0x3;
@@ -675,16 +772,48 @@ int rtg_thread(struct pt *pt)
                if(zaddr<SCSI_ADDR_MAX)
                {
                   zaddr-=0x2000;
-//                  printf("readx address 0x%08lX\n",zaddr);
+                  /* The register map is long-aligned: the low two bits of the
+                   * offset are bus lane select, not part of the register
+                   * number. The firmware masks them (hence the & below), but a
+                   * real 060 should never produce them: it emits aligned long
+                   * cycles. Warn if it ever does, so a desync between driver
+                   * and firmware cannot hide here the way 0xA7 (STATUS lane 3)
+                   * hid in the emulator until the enum was fixed. */
+                  if(zaddr & 0x3)
+                  {
+                     /* Not an error, and no longer worth a line per hit.
+                      *
+                      * The register map is long-aligned: the low two bits are bus
+                      * lane select, not part of the register number, and the mask
+                      * a few lines below normalises them. Registers with no
+                      * cache-maintenance case land here by design - e.g.
+                      * PISCSI_CMD_STATUS = 0xA4, which the v1.6 driver reads after
+                      * every data command, and which the bus can hand over as
+                      * 0xA7 (byte access, lane 3).
+                      *
+                      * This warning did its job: it made visible on the 060 a
+                      * divergence that the mask used to hide. It has been seen
+                      * (0xA7 shows up here too). Now it becomes the same silent
+                      * counter the EMU path uses (Z3660_emu/src/main.cpp,
+                      * read_scsi_register): speaks the first time and then every
+                      * 10000, so a genuinely unknown register can still be spotted
+                      * without flooding the console on every SCSI command. */
+                     static uint32_t unaligned_hits = 0;
+                     if(++unaligned_hits == 1 || (unaligned_hits % 10000) == 0)
+                        printf("WARN unaligned SCSI read: %lu lane-normalised (last 0x%08lX)\n",
+                               (unsigned long)unaligned_hits, zaddr);
+                  }
+#ifdef PROFILE_HANDLER
+                  XTime _ph0; XTime_GetTime(&_ph0);
+#endif
                   if(zaddr<0x400 || zaddr>=0x600)
                      zdata=handle_piscsi_read(zaddr&0x1FFFFC, 2);
                   else
                      zdata=handle_pifloppy_read(zaddr&0x1FFFFC, 2);
-/*
-                  int add_bits=gpio&0x3;
-                  if(add_bits)
-                     printf("read SCSI add 0x%08lX\n",zaddr);
-*/
+#ifdef PROFILE_HANDLER
+                  { XTime _ph1; XTime_GetTime(&_ph1);
+                    ph_report((zaddr<0x400 || zaddr>=0x600) ? PH_SCSI : PH_FLOPPY, _ph1-_ph0); }
+#endif
                   write_reg_s01(REG5,zdata);
                }
                else
@@ -704,10 +833,9 @@ int rtg_thread(struct pt *pt)
          ack_request=1;
       }
 
+#ifdef PROFILE_ACK_REQUEST
       if(ack_request==1)
       {
-//#define PROFILE_ACK_REQUEST // suggested by A4000Rebirth
-#ifdef PROFILE_ACK_REQUEST
    XTime start, end, t1, t2;
    uint32_t cnt = 0;
    XTime_GetTime(&start);
@@ -743,14 +871,45 @@ int rtg_thread(struct pt *pt)
          ack_request=0;
 #ifdef PROFILE_ACK_REQUEST
          XTime_GetTime(&end);
-         XTime d = (end - start) / (1100/2); // 1100 ARM at 1100 MHz
-         if (d > 100) // > 100 us
+         /* XTime counts at half the CPU clock. The old divisor assumed 1100MHz
+          * (fixed 550), which over-reports by ~1.65x on a 667MHz part and made
+          * the >100us threshold effectively >165us. Use the real frequency. */
+         uint32_t us_per_tick_div = (get_current_cpu_frequency() / 2000000);
+         if (us_per_tick_div == 0) us_per_tick_div = 333;
+         XTime d  = (end - start) / us_per_tick_div;
+         XTime d1 = (t1 - start) / us_per_tick_div;
+         XTime d2 = (t2 - t1)    / us_per_tick_div;
+         XTime d3 = (end - t2)   / us_per_tick_div;
+         /* Histogram + max instead of a 100us filter: with the old threshold
+          * NOTHING was printed, which could mean "fast" or "instrument not
+          * running". These counters always print, so absence of output can no
+          * longer be confused with a silent failure. */
          {
-            XTime d1, d2, d3;
-            d1 = (t1-start) / (1100/2);
-            d2 = (t2-t1) / (1100/2);
-            d3 = (end-t2) / (1100/2);
-            printf("Ack tooo long: %llus, cnt=%lu us - Set Ack: %llu us; ReadReg: %llu us; ClearAck: %llu us\n", d, cnt, d1, d2, d3);
+            static uint32_t h[4] = {0,0,0,0};   /* <10, <50, <100, >=100 us */
+            static XTime    max_d = 0, max_d2 = 0;
+            static uint32_t max_ticks = 0;
+            if (d  > max_d)  max_d  = d;
+            if (d2 > max_d2) max_d2 = d2;
+            if (cnt > max_ticks) max_ticks = cnt;
+            if      (d <  10) h[0]++;
+            else if (d <  50) h[1]++;
+            else if (d < 100) h[2]++;
+            else              h[3]++;
+
+            static uint32_t n = 0;
+            if (++n >= 2000) {   /* report every 2000 acks: bounded console load */
+               n = 0;
+               printf("ACK: <10us=%lu <50us=%lu <100us=%lu >=100us=%lu | "
+                      "max=%lluus maxReadReg=%lluus maxCnt=%lu (div=%lu)\n",
+                      (unsigned long)h[0], (unsigned long)h[1],
+                      (unsigned long)h[2], (unsigned long)h[3],
+                      max_d, max_d2, (unsigned long)max_ticks,
+                      (unsigned long)us_per_tick_div);
+               h[0]=h[1]=h[2]=h[3]=0; max_d=0; max_d2=0; max_ticks=0;
+            }
+            if (d > 100)
+               printf("Ack tooo long: %lluus, cnt=%lu - SetAck: %lluus; ReadReg: %lluus; ClearAck: %lluus\n",
+                      d, (unsigned long)cnt, d1, d2, d3);
          }
 #endif
       }
@@ -759,1662 +918,83 @@ int rtg_thread(struct pt *pt)
 }
 uint32_t read_rtg_register(uint32_t zaddr)
 {
-   uint32_t data=0;
-/*
-   if(zaddr&3)
-      printf("read unaligned to 0x%08X\n",zaddr);
-*/   
-   uint32_t address=(zaddr&0x1FFFFC);
-
-   // Debug all register reads to detect if Amiga is communicating
-   if(debug_console.debug_rtg)
-   {
-      printf("READ RTG reg 0x%lX %s\n",address,zz_reg_offsets_string[address]);
-   }
-//   int address=(zaddr&0x1FFFFC);
-   if((address>=REG_ZZ_SEL_KS_TXT     && address<REG_ZZ_SEL_KS_TXT     + 150) ||
-      (address>=REG_ZZ_SEL_SCSI_TXT   && address<REG_ZZ_SEL_SCSI_TXT   + 150) ||
-      (address>=REG_ZZ_SEL_ADF_TXT    && address<REG_ZZ_SEL_ADF_TXT    + 150) ||
-      (address>=REG_ZZ_SEL_PRESET_TXT && address<REG_ZZ_SEL_PRESET_TXT + 150)
-     )
-   {
-      data=swap32(*(uint32_t *)(RTG_BASE+address));
-      return(data);
-   }
-   switch (address)
-   {
-      case REG_ZZ_SOFT3D_OP:
-         data=swap32(*(uint32_t*)(RTG_BASE+REG_ZZ_SOFT3D_OP));
-         //      printf("data read soft3d %08lx\n",data);
-         break;
-      case REG_ZZ_INT_STATUS:
-         data=amiga_interrupt_get();
-         break;
-      case REG_ZZ_FW_VERSION:
-         //      data=(REVISION_MINOR << 24) | (REVISION_MAJOR << 16);
-         data=(REVISION_MAJOR << 8 ) | (REVISION_MINOR      );
-         break;
-      case REG_ZZ_FW_BETA:
-         data=REVISION_BETA;
-         //      printf("Read beta version number: %d\n",REVISION_BETA);
-         break;
-      case REG_ZZ_FW_ALFA:
-         data=revision_alfa;
-         //      printf("Read alfa version number: %d\n",revision_alfa);
-         break;
-      case REG_ZZ_ETH_TX:
-         data=ethernet_send_result;
-         break;
-      case REG_ZZ_ETH_RX_ADDRESS: {
-         //      data=RX_BACKLOG_ADDRESS+(frfb<<11); // <<11 = 2048 (FRAME_SIZE)
-         data=(uint32_t)ethernet_current_receive_ptr();
-         break;
-      }
-      case REG_ZZ_AUDIO_SWAB:
-         data=audio_buffer_collision;
-         break;
-      case REG_ZZ_AUDIO_VAL:
-         data=audio_params[audio_param]; // read param
-         break;
-      case REG_ZZ_AUDIO_CONFIG:
-         data=1; // AX is present
-         break;
-      case REG_ZZ_DECODER_FIFORX:
-         data=ma_fifo_get_read_index();
-         break;
-      case REG_ZZ_DECODE:
-         data=decoder_bytes_decoded;
-         break;
-         //   case REG_ZZ_VBLANK_STATUS:
-         //      return(0); // this is now read directly from FPGA, so this value is not used anymore
-      case REG_ZZ_CPU_FREQ:
-         data=env_file_vars_temp[preset_selected].cpufreq;
-         break;
-      case REG_ZZ_EMULATION_USED:
-         data=   env_file_vars_temp[preset_selected].boot_mode==UAEJIT_030
-              || env_file_vars_temp[preset_selected].boot_mode==UAE_030
-              || env_file_vars_temp[preset_selected].boot_mode==UAEJIT_040
-              || env_file_vars_temp[preset_selected].boot_mode==UAE_040
-              || env_file_vars_temp[preset_selected].boot_mode==MUSASHI;
-         break;
-      case REG_ZZ_SCSIBOOT_EN:
-         data=env_file_vars_temp[preset_selected].scsiboot==YES;
-         break;
-      case REG_ZZ_AUTOC_RAM_EN:
-         data=env_file_vars_temp[preset_selected].autoconfig_ram==YES;
-         break;
-      case REG_ZZ_AUTOC_RTG_EN:
-         data=env_file_vars_temp[preset_selected].autoconfig_rtg==YES;
-         break;
-      case REG_ZZ_CPU_RAM_EN:
-         data=env_file_vars_temp[preset_selected].cpu_ram==YES;
-         break;
-      case REG_ZZ_MOUNT_SD_0x76:
-         data=env_file_vars_temp[preset_selected].mount_sd_0x76==YES;
-         break;
-      case REG_ZZ_MOUNT_SD_ROOT:
-         data=env_file_vars_temp[preset_selected].mount_sd_root==YES;
-         break;
-      case REG_ZZ_MONITOR_SWITCH:
-         data=env_file_vars_temp[preset_selected].monitor_switch;
-//         printf("monitor_switch 0x%08lX\n",data);
-         break;
-      case REG_ZZ_TEST_ENABLE:
-         data=env_file_vars_temp[preset_selected].enable_test;
-         break;
-
-      case REG_ZZ_ETH_MAC_HI: {
-         uint8_t* mac = ethernet_get_mac_address_ptr();
-         data=(((uint32_t)mac[0])<<8)|mac[1];
-         break;
-      }
-      case REG_ZZ_ETH_MAC_LO: {
-         uint8_t* mac = ethernet_get_mac_address_ptr();
-         data=(((uint32_t)mac[2])<<24)|(((uint32_t)mac[3])<<16)|(((uint32_t)mac[4])<<8)|mac[5];
-         break;
-      }
-      case REG_ZZ_JIT_ENABLE:
-         data=shared->jit_enabled;
-         break;
-      case REG_ZZ_BOOTMODE:
-         data=env_file_vars_temp[preset_selected].boot_mode;
-         break;
-      case REG_ZZ_TEMPERATURE:
-         data=measures.Core_temp;
-         break;
-      case REG_ZZ_VOLTAGE_AUX:
-         data=measures.Aux_volt;
-         break;
-      case REG_ZZ_VOLTAGE_INT:
-         data=measures.Core_volt;
-         break;
-      case REG_ZZ_LTC_TEMP:
-         data=measures.LTC_temp;
-         break;
-      case REG_ZZ_LTC_V1:
-         data=measures.LTC_3V3;
-         break;
-      case REG_ZZ_LTC_V2:
-         data=measures.LTC_5V;
-         break;
-      case REG_ZZ_LTC_060_TEMP:
-         data=measures.LTC_060_temp;
-         break;
-      case REG_ZZ_LTC_VCC:
-         data=measures.LTC_VCC;
-         break;
-      case REG_ZZ_KS_SEL:
-         data=env_file_vars_temp[preset_selected].kickstart;
-         //       printf("KICKSTART SEL READ %ld\n",data);
-         break;
-      case REG_ZZ_EXT_KS_SEL:
-         data=env_file_vars_temp[preset_selected].ext_kickstart;
-         //       printf("EXT KICKSTART SEL READ %ld\n",data);
-         break;
-      case REG_ZZ_SCSI_SEL_0:
-      case REG_ZZ_SCSI_SEL_1:
-      case REG_ZZ_SCSI_SEL_2:
-      case REG_ZZ_SCSI_SEL_3:
-      case REG_ZZ_SCSI_SEL_4:
-      case REG_ZZ_SCSI_SEL_5:
-      case REG_ZZ_SCSI_SEL_6:
-         data=env_file_vars_temp[preset_selected].scsi_num[(address-REG_ZZ_SCSI_SEL_0)>>2];
-         break;
-      case REG_ZZ_ADF_SEL_0:
-      case REG_ZZ_ADF_SEL_1:
-      case REG_ZZ_ADF_SEL_2:
-      case REG_ZZ_ADF_SEL_3:
-      case REG_ZZ_ADF_SEL_4:
-      case REG_ZZ_ADF_SEL_5:
-      case REG_ZZ_ADF_SEL_6:
-      case REG_ZZ_ADF_SEL_7:
-         data=env_file_vars_temp[preset_selected].adf_num[(address-REG_ZZ_ADF_SEL_0)>>2];
-         break;
-      case REG_ZZ_BPTON:
-         data=(env_file_vars_temp[preset_selected].bp_ton+0.5e-6)*(SLIDER_BPTON_MAX/TON_MAX);
-         break;
-      case REG_ZZ_BPTOFF:
-         data=(env_file_vars_temp[preset_selected].bp_toff+0.5e-3)*(SLIDER_BPTOFF_MAX/TOFF_MAX);
-         break;
-      case REG_ZZ_PRESET_SEL:
-         data=preset_selected;
-//         printf("read preset_selected %ld\n",data);
-         break;
-
-      case REG_ZZ_USB_STATUS: {
-         data = usb_status;
-         if(debug_console.debug_usb)
-            printf("[USB] Status read: 0x%lx\n", data);
-         break;
-      }
-      
-      // MPEG acceleration register reads
-      case REG_ZZ_MPEG_STATUS: {
-         // Get status from ARM MPEG handler
-         data = swap32(bridge_state_arm->status);
-//         printf("[RTG MPEG] Status read: 0x%lx\n", data);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_PARAM0:
-      case REG_ZZ_MPEG_PARAM1:
-      case REG_ZZ_MPEG_PARAM2:
-      case REG_ZZ_MPEG_PARAM3:
-      case REG_ZZ_MPEG_PARAM4: {
-         // Read MPEG parameters from ARM
-         int param_idx = (address - REG_ZZ_MPEG_PARAM0) / 4;
-         data = mpeg_param_registers[param_idx];
-         if(debug_console.debug_rtg)
-            printf("[RTG MPEG] Param%d read: 0x%lx\n", param_idx, data);
-         break;
-      }
-/*
-      case REG_ZZ_MPEG_COUNT: {
-         // Get frame count or data length
-         data=swap32(bridge_state_arm->frames_decoded);
-//         printf("[RTG MPEG] Count read: %lu\n", data);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_INFO: {
-         // Get decoder information
-         data = 0;
-         printf("[RTG MPEG] Info read: 0x%lx\n", data);
-         break;
-      }
-*/
-      case REG_ZZ_MPEG_FIFOTX: {
-         // Get FIFO write index (68k -> ARM)
-         data = fifo_write_index;
-//         printf("[RTG MPEG] FIFO TX read: %lu\n", data);
-         break;
-      }
-/*
-      case REG_ZZ_MPEG_FIFORX: {
-         // Get FIFO read index (ARM -> 68k)
-         data = fifo_read_index;
-//         printf("[RTG MPEG] FIFO RX read: %lu\n", data);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_FIFO_SIZE: {
-         // Get FIFO buffer size
-         data = mpeg_param_registers[2];
-//         printf("[RTG MPEG] FIFO SIZE read: %lu\n", data);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_FIFO_ADDR: {
-         // Get FIFO buffer address
-         data = mpeg_param_registers[3];
-         printf("[RTG MPEG] FIFO ADDR read: 0x%lx\n", data);
-         break;
-      }
-*/
-      default:
-         if(debug_console.debug_rtg)
-            printf("Read from unknown 0x%lX RTG register\n",address);
-         data=0xFFFFFFFF; // swap32(*((uint32_t *)(RTG_BASE+address)));
-   }
-   return(data);
+   /* Stage 3c: the switch was consolidated into the portable library dispatcher
+    * (rtg_reg_dispatch.c). Service registers delegate to the rtg_services_t
+    * callbacks (implemented in rtg_services_fw.c). */
+   return rtg_reg_read(zaddr);
 }
-void write_rtg_register(uint32_t zaddr,uint32_t zdata)
+void write_rtg_register(uint32_t zaddr, uint32_t zdata)
 {
-   if(zaddr>=REG_ZZ_SEL_PRESET_TXT && zaddr<REG_ZZ_SEL_PRESET_TXT+150)
-   {
-      // unaligned write
-      *(uint8_t *)(RTG_BASE+zaddr)=swap32(zdata)&0xff;
-//      printf("%c %08lx,%08lX\n",(uint8_t)(swap32(zdata)&0xFF),zaddr,zdata);
-      return;
-   }
-   if(zaddr&3)
-      printf("write unaligned to 0x%08lX\n",zaddr);
-
-   uint32_t address=zaddr&0x1FFFFC;
-   if(debug_console.debug_rtg)
-   {
-      printf("WRITE RTG reg 0x%lX = %ld (0x%lX) %s\n",address,zdata,zdata,zz_reg_offsets_string[address]);
-      if(debug_console.step)
-      {
-         while(!XUartPs_IsReceiveData(STDIN_BASEADDRESS)){}
-         char c = XUartPs_ReadReg(STDIN_BASEADDRESS, XUARTPS_FIFO_OFFSET);
-         if(c=='C' || c=='c')
-            debug_console.step=0;
-      }
-   }
-   switch (address) {
-      case REG_ZZ_PAN:
-         video_state->framebuffer_pan_offset = zdata;
-
-         // cursor offset support for p96 panning
-         video_state->sprite_x_offset = rect_x1;
-         video_state->sprite_y_offset = rect_y1;
-
-         video_state->framebuffer_pan_width = rect_x2;
-         uint32_t framebuffer_color_format = blitter_colormode;
-         video_state->framebuffer_pan_offset += (rect_x1 << blitter_colormode);
-         video_state->framebuffer_pan_offset += (rect_y1 *(video_state->framebuffer_pan_width<<framebuffer_color_format));
-         break;
-      case REG_ZZ_ORIG_RES:
-         original_w=(zdata>>16)&0xFFFF;
-         original_h=(zdata    )&0xFFFF;
-         debug_printf("original_h %d\n",original_h);
-         break;
-      case REG_ZZ_BLIT_SRC:
-         blitter_src_offset = zdata;
-         break;
-      case REG_ZZ_BLIT_DST:
-         blitter_dst_offset = zdata;
-         break;
-
-      case REG_ZZ_COLORMODE:
-         blitter_colormode = zdata & 0x0f;
-         blitter_colormode_hibyte = zdata >> 8;
-         // hack to use 16 bit gfx ops with 15 bit
-         if (blitter_colormode == MNTVA_COLOR_15BIT) {
-            blitter_colormode = MNTVA_COLOR_16BIT565;
-         }
-         break;
-      case REG_ZZ_CONFIG:
-         // enable/disable INT6, currently used to signal incoming ethernet packets
-         //            printf("[enable] eth:0x%lx\n", zdata);
-         if (zdata & 8) {
-            // clear/ack
-            if (zdata & 16) {
-               amiga_interrupt_clear(AMIGA_INTERRUPT_ETH);
-            }
-            if (zdata & 32) {
-               amiga_interrupt_clear(AMIGA_INTERRUPT_AUDIO);
-            }
-            if (zdata & 64) {
-               amiga_interrupt_clear(AMIGA_INTERRUPT_USB);
-            }
-         } else {
-            //printf("[enable] eth: %d\n", (int)zdata);
-            interrupt_enabled_ethernet = zdata & 1;
-
-            if (!interrupt_enabled_ethernet) {
-               amiga_interrupt_clear(AMIGA_INTERRUPT_ETH);
-            }
-         }
-         *((uint32_t *)(RTG_BASE+REG_ZZ_INT_STATUS))=swap32(amiga_interrupt_get());
-         break;
-      case REG_ZZ_MODE: {
-         //printf("mode change: %lx\n", zdata);
-
-         int mode = zdata & 0xff;
-         if(mode < ZZVMODE_NUM)
-         {
-            int colormode = (zdata & 0xf00) >> 8;
-            int scalemode = (zdata & 0xf000) >> 12;
-            debug_printf("mode: %d color: %d scale: %d\n", mode, colormode, scalemode);
-            if(cached_videomode!=mode || cached_colormode!=colormode || cached_scalemode!=scalemode)
-               video_mode_init(mode, scalemode, colormode);
-            else
-               printf("video mode cached\n");
-            cached_videomode=mode;
-            cached_colormode=colormode;
-            cached_scalemode=scalemode;
-         }
-         else
-         {
-            printf("[RTG] Error mode: %d\n", mode);
-         }
-         break;
-      }
-      case REG_ZZ_SPRITE_X:
-      case REG_ZZ_SPRITE_Y:
-         if (!video_state->sprite_showing)
-            break;
-
-         video_state->sprite_x_base = (int16_t)rect_x1;
-         video_state->sprite_y_base = (int16_t)rect_y1;
-         update_hw_sprite_pos();
-
-         break;
-      case REG_ZZ_SPRITE_BITMAP: {
-         if (zdata == 1) { // Hardware sprite enabled
-            hw_sprite_show(1);
-            break;
-         }
-         else if (zdata == 2) { // Hardware sprite disabled
-            hw_sprite_show(0);
-            break;
-         }
-         //double
-         uint8_t* bmp_data = (uint8_t*) (((uint8_t *) video_state->framebuffer) + blitter_src_offset);
-
-         video_state->sprite_x_offset = rect_x1;
-         video_state->sprite_y_offset = rect_y1;
-         video_state->sprite_width  = rect_x2;
-         video_state->sprite_height = rect_y2;
-         int double_sprite = rect_x3;
-         int hires_sprite = rect_y3;
-         clear_hw_sprite();
-         update_hw_sprite(bmp_data, double_sprite, hires_sprite);
-         update_hw_sprite_pos();
-         break;
-      }
-      case REG_ZZ_SPRITE_COLORS: {
-         video_state->sprite_colors[zdata] = (blitter_user1 << 16) | blitter_user2;
-         if (zdata != 0 && video_state->sprite_colors[zdata] == 0xff00ff)
-            video_state->sprite_colors[zdata] = 0xfe00fe;
-         break;
-      }
-      case REG_ZZ_SRC_PITCH:
-         blitter_src_pitch = zdata;
-         break;
-
-      case REG_ZZ_X1:
-         rect_x1 = zdata;
-         //         printf("rect_x1 %d\n",rect_x1);
-         break;
-      case REG_ZZ_Y1:
-         rect_y1 = zdata;
-         break;
-      case REG_ZZ_X2:
-         rect_x2 = zdata;
-         break;
-      case REG_ZZ_Y2:
-         rect_y2 = zdata;
-         break;
-      case REG_ZZ_ROW_PITCH:
-         blitter_dst_pitch = zdata;
-         break;
-      case REG_ZZ_X3:
-         rect_x3 = zdata;
-         break;
-      case REG_ZZ_Y3:
-         rect_y3 = zdata;
-         break;
-
-      case REG_ZZ_USER1:
-         blitter_user1 = zdata;
-         break;
-      case REG_ZZ_USER2:
-         blitter_user2 = zdata;
-         break;
-      case REG_ZZ_USER3:
-         blitter_user3 = zdata;
-         break;
-      case REG_ZZ_USER4:
-         blitter_user4 = zdata;
-         break;
-
-      case REG_ZZ_RGB:
-         rect_rgb  = swap32(zdata);
-         //            rect_rgb  = zdata;
-         break;
-      case REG_ZZ_RGB2:
-         rect_rgb2  = swap32(zdata);
-         //            rect_rgb2  = zdata;
-         break;
-
-         // Generic acceleration ops
-      case REG_ZZ_ACC_OP: {
-         handle_acc_op(zdata);
-         break;
-      }
-      // DMA RTG rendering
-      case REG_ZZ_BLITTER_DMA_OP: {
-         handle_blitter_dma_op(video_state,zdata);
-         break;
-      }
-      // Soft3D rendering
-      case REG_ZZ_SOFT3D_OP: {
-         handle_soft3d_op(zdata);
-         break;
-      }
-
-      // RTG rendering
-      case REG_ZZ_FILLRECT:
-         //         printf("FILLRECT blitter_dst_offset %lx\n",blitter_dst_offset);
-         //         printf("         %d %d %d %d \n",rect_x1,rect_y1,rect_x2,rect_y2);
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-         uint8_t mask = zdata;
-
-         if (mask == 0xFF)
-            fill_rect_solid(rect_x1, rect_y1, rect_x2, rect_y2,
-                  rect_rgb, blitter_colormode);
-         else
-            fill_rect(rect_x1, rect_y1, rect_x2, rect_y2, rect_rgb,
-                  blitter_colormode, mask);
-         break;
-
-      case REG_ZZ_COPYRECT: {
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-         mask = blitter_colormode_hibyte;
-
-         switch (zdata) {
-            case 1: // Regular BlitRect
-               if (mask == 0xFF || (mask != 0xFF && (blitter_colormode != MNTVA_COLOR_8BIT)))
-                  copy_rect_nomask(rect_x1, rect_y1, rect_x2, rect_y2, rect_x3,
-                        rect_y3, blitter_colormode,
-                        (uint32_t*) (((uint8_t *) video_state->framebuffer)
-                              + blitter_dst_offset),
-                              blitter_dst_pitch, MINTERM_SRC);
-               else
-                  copy_rect(rect_x1, rect_y1, rect_x2, rect_y2, rect_x3,
-                        rect_y3, blitter_colormode,
-                        (uint32_t*) (((uint8_t *) video_state->framebuffer)
-                              + blitter_dst_offset),
-                              blitter_dst_pitch, mask);
-               break;
-            case 2: // BlitRectNoMaskComplete
-               copy_rect_nomask(rect_x1, rect_y1, rect_x2, rect_y2, rect_x3,
-                     rect_y3, blitter_colormode,
-                     (uint32_t*) (((uint8_t *) video_state->framebuffer)
-                           + blitter_src_offset),
-                           blitter_src_pitch, mask); // Mask in this case is minterm/opcode.
-               break;
-         }
-
-         break;
-      }
-
-      case REG_ZZ_FILLTEMPLATE: {
-         uint8_t draw_mode = blitter_colormode_hibyte;
-         uint8_t* tmpl_data = (uint8_t*) (((uint8_t *) video_state->framebuffer)
-               + blitter_src_offset);
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-
-         uint8_t bpp = 2 * blitter_colormode;
-         if (bpp == 0)
-            bpp = 1;
-         uint16_t loop_rows = 0;
-         mask = zdata;
-
-         if (zdata & 0x8000) {
-            // pattern mode
-            // TODO yoffset
-            loop_rows = zdata & 0xff;
-            mask = blitter_user1;
-            blitter_src_pitch = 16;
-            pattern_fill_rect(blitter_colormode, rect_x1,
-                  rect_y1, rect_x2, rect_y2, draw_mode, mask,
-                  rect_rgb, rect_rgb2, rect_x3, rect_y3, tmpl_data,
-                  blitter_src_pitch, loop_rows);
-         }
-         else {
-            template_fill_rect(blitter_colormode, rect_x1,
-                  rect_y1, rect_x2, rect_y2, draw_mode, mask,
-                  rect_rgb, rect_rgb2, rect_x3, rect_y3, tmpl_data,
-                  blitter_src_pitch);
-         }
-
-         break;
-      }
-/*
-      case REG_ZZ_SCRATCH_COPY: { // Copy crap from scratch area
-         for (int i = 0; i < rect_y1; i++) {
-            memcpy   ((uint32_t*) (((uint8_t *) video_state->framebuffer) + video_state->frameBuf_pan_offset + (i * rect_x1)),
-               (uint32_t*) ((uint32_t)Z3_SCRATCH_ADDR + (i * rect_x1)),rect_x1);
-         }
-      break;
-   }
-*/
-      case ZZ_CUSTOM_VIDMODE: // Custom video mode param
-         custom_vmode_param = zdata;
-         break;
-
-      case ZZ_CUSTOM_VIDMODE_DATA: { // Custom video mode data
-         switch(custom_vmode_param) {
-            case VMODE_PARAM_HRES:     temp_preset_video_mode.hres=zdata;
-debug_printf("framebuffer_pan_offset %lX\n",video_state->framebuffer_pan_offset);
-debug_printf("framebuffer %lX\n",(uint32_t)video_state->framebuffer);
-            debug_printf("hres %ld\n"    ,zdata);break;
-            case VMODE_PARAM_VRES:     temp_preset_video_mode.vres=zdata;     debug_printf("vres %ld\n"    ,zdata);break;
-            case VMODE_PARAM_HSTART:   temp_preset_video_mode.hstart=zdata;   debug_printf("hstart %ld\n"  ,zdata);break;
-            case VMODE_PARAM_HEND:     temp_preset_video_mode.hend=zdata;     debug_printf("hend %ld\n"    ,zdata);break;
-            case VMODE_PARAM_HMAX:     temp_preset_video_mode.hmax=zdata;     debug_printf("hmax %ld\n"    ,zdata);break;
-            case VMODE_PARAM_VSTART:   temp_preset_video_mode.vstart=zdata;   debug_printf("vstart %ld\n"  ,zdata);break;
-            case VMODE_PARAM_VEND:     temp_preset_video_mode.vend=zdata;     debug_printf("vend %ld\n"    ,zdata);break;
-            case VMODE_PARAM_VMAX:     temp_preset_video_mode.vmax=zdata;     debug_printf("vmax %ld\n"    ,zdata);break;
-            case VMODE_PARAM_POLARITY: temp_preset_video_mode.polarity=zdata; debug_printf("polarity %ld\n",zdata);break;
-
-            case VMODE_PARAM_PHZ: {
-               zz_video_mode *tpvm=&temp_preset_video_mode;
-               float phz=zdata;
-               if(phz<1e6)
-                  return;
-/*
-               if((tpvm->hres   > tpvm->hstart) ||
-                  (tpvm->hstart > tpvm->hend  ) ||
-                  (tpvm->hend   > tpvm->hmax  ))
-               {
-                  printf("Video mode error detected: hres %d < hstart %d < hend %d < hmax %d ?\n",tpvm->hres,tpvm->hstart,tpvm->hend,tpvm->hmax);
-                  return;
-               }
-               if((tpvm->vres   > tpvm->vstart) ||
-                  (tpvm->vstart > tpvm->vend  ) ||
-                  (tpvm->vend   > tpvm->vmax  ))
-               {
-                  printf("Video mode error detected: vres %d < vstart %d < vend %d < vmax %d ?\n",tpvm->vres,tpvm->vstart,tpvm->vend,tpvm->vmax);
-                  return;
-               }
-               if(tpvm->hres<640)
-               {
-                  phz          *=2;
-                  tpvm->hres   *=2;
-                  tpvm->hstart *=2;
-                  tpvm->hend   *=2;
-                  tpvm->hmax   *=2;
-               }
-               if(tpvm->vres<400)
-               {
-                  phz          *=2;
-                  tpvm->vres   *=2;
-                  tpvm->vstart *=2;
-                  tpvm->vend   *=2;
-                  tpvm->vmax   *=2;
-               }
-*/
-               debug_printf("pixelclock %ld Hz\n",(uint32_t)phz);
-               uint32_t mul=1;
-               uint32_t div=1;
-               uint32_t div2=1;
-               float min_error=1e6;
-               for(uint32_t mul_temp=1;mul_temp<63;mul_temp++)
-               {
-                  for(int div1=1;div1<=8;div1++)
-                  {
-                     int div2_temp=(((float)mul_temp)*100.e6)/(((float)div1)*phz);
-                     if(  (div2_temp>0)&&(div2_temp<128)
-                       && (((mul_temp*100)/div1)< 3200) // VCO < 3200 MHz
-                       && (((mul_temp*100)/div1)>= 800) // VCO > 1000 MHz
-                       )
-                     {
-                        float error=fabs(phz-mul_temp*100.e6/(div1*div2_temp));
-                        if(error<min_error)
-                        {
-                           min_error=error;
-                           mul=mul_temp;
-                           div=div1;
-                           div2=div2_temp;
-                        }
-                     }
-                  }
-               }
-               uint32_t phz_int=mul*100.e6/(div*div2);
-               printf("Best mode: PixelClock=%ld,mul=%ld, div=%ld, div2=%ld\n",phz_int,mul,div,div2);
-               tpvm->phz=phz_int;
-               tpvm->mhz=(int16_t)(phz_int*1.e-6+0.5);
-               tpvm->vhz=(int16_t)(((float)phz_int)/((float)(tpvm->hmax*tpvm->vmax))+0.5);
-               tpvm->hdmi=1;
-
-               tpvm->mul=mul;
-               tpvm->div=div;
-               tpvm->div2=div2;
-               if((cached_preset_video_mode.hres     != tpvm->hres)
-                ||(cached_preset_video_mode.vres     != tpvm->vres)
-                ||(cached_preset_video_mode.hstart   != tpvm->hstart)
-                ||(cached_preset_video_mode.hend     != tpvm->hend)
-                ||(cached_preset_video_mode.hmax     != tpvm->hmax)
-                ||(cached_preset_video_mode.vstart   != tpvm->vstart)
-                ||(cached_preset_video_mode.vend     != tpvm->vend)
-                ||(cached_preset_video_mode.vmax     != tpvm->vmax)
-                ||(cached_preset_video_mode.polarity != tpvm->polarity)
-                ||(cached_preset_video_mode.phz      != tpvm->phz)
-                ||(cached_preset_video_mode.mhz      != tpvm->mhz)
-                ||(cached_preset_video_mode.vhz      != tpvm->vhz)
-                ||(cached_preset_video_mode.hdmi     != tpvm->hdmi)
-                ||(cached_preset_video_mode.mul      != tpvm->mul)
-                ||(cached_preset_video_mode.div      != tpvm->div)
-                ||(cached_preset_video_mode.div2     != tpvm->div2)
-               )
-                  cached_videomode=-1;
-               // save this video mode as cached version
-               memcpy(&cached_preset_video_mode,tpvm,sizeof(temp_preset_video_mode));
-               memcpy(&preset_video_modes[custom_video_mode],tpvm,sizeof(temp_preset_video_mode));
-            }
-            break;
-            default: break;
-         }
-         break;
-      }
-/*
-      case 0x56: // Set custom video mode index
-         custom_video_mode = zdata;
-         break;
-
-      case 0x58: // Set custom video mode without any questions asked.
-         // This assumes that the custom video mode is 640x480 or higher resolution.
-         video_mode_init(custom_video_mode, scalemode, colormode);
-         break;
-*/
-      case REG_ZZ_SET_FEATURE:
-         switch (blitter_user1) {
-            case CARD_FEATURE_SECONDARY_PALETTE:
-               printf("[feature] SECONDARY_PALETTE: %lu\n",zdata);
-               // Enables/disables the secondary palette on screen split with P96 3.10+
-               video_state->card_feature_enabled[CARD_FEATURE_SECONDARY_PALETTE] = zdata;
-               break;
-/*
-            case CARD_FEATURE_NONSTANDARD_VSYNC:
-               printf("[feature] NONSTANDARD_VSYNC: %lu\n",zdata);
-               // Enables/disables the nonstandard refresh rates for scandoubled PAL/NTSC HDMI output modes.
-               if (zdata == 2) {
-                  video_state->scandoubler_mode_adjust = 2;
-               } else {
-                  video_state->scandoubler_mode_adjust = 0;
-               }
-               video_state->card_feature_enabled[CARD_FEATURE_NONSTANDARD_VSYNC] = zdata;
-               break;
-*/
-            default:
-               break;
-         }
-         break;
-      case REG_ZZ_P2C: {
-         uint8_t draw_mode = blitter_colormode_hibyte;
-         uint8_t planes = (zdata & 0xFF00) >> 8;
-         uint8_t mask = (zdata & 0xFF);
-         uint8_t layer_mask = blitter_user2;
-         uint8_t* bmp_data = (uint8_t*) (((uint8_t *) video_state->framebuffer)
-               + blitter_src_offset);
-
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-
-         p2c_rect(rect_x1, 0, rect_x2, rect_y2, rect_x3,
-               rect_y3, draw_mode, planes, mask,
-               layer_mask, blitter_src_pitch, bmp_data);
-         break;
-      }
-
-      case REG_ZZ_P2D: {
-         uint8_t draw_mode = blitter_colormode_hibyte;
-         uint8_t planes = (zdata & 0xFF00) >> 8;
-         uint8_t mask = (zdata & 0xFF);
-         uint8_t layer_mask = blitter_user2;
-         uint8_t* bmp_data = (uint8_t*) (((uint8_t *) video_state->framebuffer)
-               + blitter_src_offset);
-
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-         p2d_rect(rect_x1, 0, rect_x2, rect_y2, rect_x3,
-               rect_y3, draw_mode, planes, mask, layer_mask, rect_rgb,
-               blitter_src_pitch, bmp_data, blitter_colormode);
-         break;
-      }
-
-      case REG_ZZ_DRAWLINE: {
-         uint8_t draw_mode = blitter_colormode_hibyte;
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-
-         // rect_x3 contains the pattern. if all bits are set for both the mask and the pattern,
-         // there's no point in passing non-essential data to the pattern/mask aware function.
-
-         if (rect_x3 == 0xFFFF && zdata == 0xFF)
-            draw_line_solid(rect_x1, rect_y1, rect_x2, rect_y2,
-                  blitter_user1, rect_rgb,
-                  blitter_colormode);
-         else
-            draw_line(rect_x1, rect_y1, rect_x2, rect_y2,
-                  blitter_user1, rect_x3, rect_y3, rect_rgb,
-                  rect_rgb2, blitter_colormode, zdata,
-                  draw_mode);
-         break;
-      }
-
-      case REG_ZZ_INVERTRECT:
-         set_fb((uint32_t*) (((uint8_t *) video_state->framebuffer) + blitter_dst_offset),
-               blitter_dst_pitch);
-         invert_rect(rect_x1, rect_y1, rect_x2, rect_y2,
-               zdata & 0xFF, blitter_colormode);
-         break;
-
-      case REG_ZZ_SET_SPLIT_POS:
-         video_state->bgbuf_offset = blitter_src_offset;
-         video_state->split_request_pos = zdata;
-         break;
-
-         // Ethernet
-      case REG_ZZ_ETH_TX:
-         ethernet_send_result = ethernet_send_frame(zdata);
-         //            printf("SEND frame sz: %ld res: %ld\n",zdata,ethernet_send_result);
-         break;
-      case REG_ZZ_ETH_RX: {
-         //            printf("RECV eth frame sz: %ld\n",zdata);
-         frfb = ethernet_receive_frame();
-         //            printf("REG_ZZ_ETH_RX_ADDRESS=0x%08x\n",RX_BACKLOG_ADDRESS+(frfb<<11));
-         //            mntzorro_write(MNTZ_BASE_ADDR, MNTZORRO_REG4, frfb);
-         if(0)
-         {
-                  uint8_t * frame_bl_ptr=(uint8_t *)ethernet_current_receive_ptr()+RTG_BASE;
-                  uint16_t rx_bytes,frame_serial;
-                  rx_bytes =(*(frame_bl_ptr))<<8;
-                  rx_bytes|=(*(frame_bl_ptr+1))&0xFF;
-                  frame_serial =(*(frame_bl_ptr+2))<<8;
-                  frame_serial|=(*(frame_bl_ptr+3))&0xFF;
-                  if(frame_serial!=0)
-                     printf("rx_b %d f_serial %d frfb %d\n",rx_bytes,frame_serial,frfb);
-                  else
-                     printf("serial 0 0x%08lX frfb %d\n",(uint32_t)frame_bl_ptr,frfb);
-         }
-         break;
-      }
-      case REG_ZZ_ETH_MAC_HI: {
-         uint8_t* mac = ethernet_get_mac_address_ptr();
-         mac[0] = (zdata & 0xff00) >> 8;
-         mac[1] = (zdata & 0x00ff);
-         break;
-      }
-      case REG_ZZ_ETH_MAC_LO: {
-         uint8_t* mac = ethernet_get_mac_address_ptr();
-         mac[2] = (zdata & 0xff000000) >>24;
-         mac[3] = (zdata & 0x00ff0000) >>16;
-         mac[4] = (zdata & 0x0000ff00) >> 8;
-         mac[5] = (zdata & 0x000000ff);
-         ethernet_update_mac_address();
-         break;
-      }
-      case REG_ZZ_AUDIO_SWAB:
-      {
-         int byteswap = 1;
-         if (zdata&(1<<15)) byteswap = 0;
-         audio_offset = (zdata&0x7fff)<<8; // *256
-         audio_buffer_collision = audio_swab(audio_scale, audio_offset, byteswap);
-         //               DEBUG_AUDIO("audio_offset 0x%08lx\n",audio_offset);
-         break;
-      }
-      case REG_ZZ_AUDIO_SCALE:
-         audio_scale = zdata;
-         break;
-/*
-      case REG_ZZ_UNUSED_REG8C:
-         // set up a test (set sleep time, and set counter to 0)
-         zz_debug_test_ms = zdata;
-         zz_debug_test_counter = 0;
-         zz_debug_test_prev = 0;
-         printf("[zzdebug] test reset, time: %lu\n", zz_debug_test_ms);
-         break;
-
-      case REG_ZZ_UNUSED_REG8E:
-         // increase counter by one and compare with the number we are sent
-         if (zdata > 0 && zz_debug_test_prev != zdata-1) {
-            printf("[zzdebug] loss! zdata: %lu prev: %lu counter: %lu\n", zdata, zz_debug_test_prev, zz_debug_test_counter);
-         }
-         usleep(zz_debug_test_ms*1000);
-         zz_debug_test_counter++;
-         zz_debug_test_prev = zdata;
-         break;
-*/
-      case REG_ZZ_AUDIO_PARAM:
-         DEBUG_AUDIO("[REG_ZZ_AUDIO_PARAM] %ld\n", zdata);
-
-         // AUDIO PARAMS:
-         // 0: tx buffer offset
-         // 1: rx buffer offset
-         // 2: dsp program offset
-         // 3: dsp params offset
-         // 8: dsp upload program + params or params only (length in zdata)
-         // 9: dsp set lowpass filter
-         // 10: dsp set volumes
-
-         if (zdata<ZZ_NUM_AUDIO_PARAMS) {
-            audio_param = zdata;
-         } else {
-            audio_param = -1;
-         }
-         break;
-      case REG_ZZ_AUDIO_VAL:
-         if(audio_param>=0) {
-            DEBUG_AUDIO("[REG_ZZ_AUDIO_VAL] %lx\n", zdata);
-
-            audio_params[audio_param] = zdata;
-            if (audio_param == AP_TX_BUF_OFFS) {
-
-               uint8_t* addr = (uint8_t*)(audio_params[AP_TX_BUF_OFFS]);
-               if (((uint32_t)addr)>=(AUDIO_TX_BUFFER_ADDRESS*0+0x06000000) && ((uint32_t)addr)<TX_BD_LIST_START_ADDRESS) {
-                  audio_set_tx_buffer(RTG_BASE+addr);
-                  audio_request_init = 1;
-               } else {
-                  printf("[audio] illegal tx address: %p\n", addr);
-               }
-               /*
-                  } else if (audio_param == AP_RX_BUS_OFFS) {
-
-                     uint8_t* addr = (uint8_t*)(audio_params[AP_RX_BUS_OFFS]);
-                     if (((uint32_t)addr)>=(AUDIO_RX_BUFFER_ADDRESS*0+0x06000000) && ((uint32_t)addr)<TX_BD_LIST_START_ADDRESS) {
-                        audio_set_rx_buffer((RTG_BASE+addr);
-                        audio_request_init = 1;
-                     } else {
-                        printf("[audio] illegal rx address: 0x%p\n", addr);
-                     }
-                */
-            } else if (audio_param == AP_DSP_UPLOAD) {
-               uint8_t* program_ptr = (uint8_t*)audio_params[AP_DSP_PROG_OFFS];
-
-
-               uint8_t* params_ptr = (uint8_t*)audio_params[AP_DSP_PARAM_OFFS];
-
-               if (zdata == 0) {
-                  DEBUG_AUDIO("[audio] reprogramming from 0x%p and 0x%p\n", program_ptr, params_ptr);
-                  //                     audio_program_adau(program_ptr, 5120);
-                  //                     audio_program_adau_params(params_ptr, 4096);
-               } else {
-                  DEBUG_AUDIO("[audio] programming %ld params from 0x%p\n", zdata, params_ptr);
-                  //                     audio_program_adau_params(params_ptr, zdata);
-               }
-            } else if (audio_param == AP_DSP_SET_LOWPASS) {
-               // set lowpass filter params by cutoff freq (works only if default program is loaded!)
-               audio_adau_set_lpf_params(zdata);
-            } else if (audio_param == AP_DSP_SET_VOLUMES) {
-               audio_adau_set_mixer_vol(zdata&0xff, (zdata>>8)&0xff);
-            } else if (audio_param == AP_DSP_SET_PREFACTOR) {
-               audio_adau_set_prefactor(zdata);
-            } else if ((audio_param >= AP_DSP_SET_EQ_BAND1) && (audio_param <= AP_DSP_SET_EQ_BAND10)) {
-               audio_adau_set_eq_gain(audio_param-AP_DSP_SET_EQ_BAND1, zdata);
-            } else if (audio_param == AP_DSP_SET_STEREO_VOLUME) {
-               audio_adau_set_vol_pan(zdata&0xff, (zdata>>8)&0xff);
-            }
-         }
-         break;
-      case REG_ZZ_AUDIO_CONFIG: {
-         // audio config
-         audio_set_interrupt_enabled((int)(zdata&1));
-         break;
-      }
-      case REG_ZZ_DECODER_PARAM:
-         if (zdata<ZZ_NUM_DECODER_PARAMS) {
-            decoder_param = zdata;
-         } else {
-            decoder_param = -1;
-         }
-         break;
-      case REG_ZZ_DECODER_VAL:
-         if(decoder_param>=0)
-         {
-            decoder_params[decoder_param] = zdata;
-         }
-         break;
-      case REG_ZZ_DECODER_FIFOTX:
-      {
-         ma_fifo_set_write_index(zdata);
-         //               DEBUG_AUDIO("[decode:fifotx:%ld]\n",zdata);
-      }
-      break;
-      case REG_ZZ_DECODE:
-      {
-         // DECODER PARAMS:
-         // 0: input buffer offset
-         // 1: input buffer size
-         // 2: output buffer offset
-         // 3: output buffer size
-
-         uint8_t* input_buffer = (uint8_t*)(RTG_BASE+decoder_params[0]);
-         size_t input_buffer_size = decoder_params[1];
-         uint8_t* output_buffer = (uint8_t*)(RTG_BASE+decoder_params[2]);
-         size_t output_buffer_size = decoder_params[3];
-
-         switch(zdata) {
-            case MA_DECODE_CLEAR_FIFO:
-               DEBUG_AUDIO("[decode:clear]\n");
-               ma_fifo_clear();
-               break;
-            case MA_DECODE_INIT: // this is used by axmp3
-               if(decode_ma_init(input_buffer, input_buffer_size))
-               {
-                  DEBUG_AUDIO("[decode_init:%s] %p (length %d) -> %p (%d)\n", ma_decode_command_str[(int)zdata], input_buffer, input_buffer_size,
-                        output_buffer, output_buffer_size);
-               }
-               else
-               {
-                  DEBUG_AUDIO("[decode_init: FAILED] \n");
-               }
-               decoder_bytes_decoded = -1;
-               break;
-            case MA_DECODE_INIT_FIFO: // this is used by mhi
-               if(decode_ma_init_fifo(input_buffer, input_buffer_size))
-               {
-                  DEBUG_AUDIO("[decode_init_fifo:%s] %p (length %d) -> %p (%d)\n", ma_decode_command_str[(int)zdata], input_buffer, input_buffer_size,
-                        output_buffer, output_buffer_size);
-               }
-               else
-               {
-                  DEBUG_AUDIO("[decode_init_fifo: FAILED] \n");
-               }
-               decoder_bytes_decoded = -1;
-               break;
-            case MA_DECODE_RUN:
-               max_samples = output_buffer_size;
-               {
-                  int ma_freq = ma_get_hz();
-                  if (ma_freq != 48000) {
-                     uint8_t* temp_buffer = output_buffer + AUDIO_TX_BUFFER_SIZE; // FIXME hack
-                     max_samples = ma_freq/50 * 2;
-
-                     decoder_bytes_decoded = decode_ma_samples(temp_buffer, max_samples);
-
-                     // resample
-                     if(decoder_bytes_decoded>0)
-                     {
-                        resample_s16((int16_t*)temp_buffer, (int16_t*)output_buffer,
-                              ma_freq/50, 48000/50);
-                     }
-                  } else {
-                     decoder_bytes_decoded = decode_ma_samples(output_buffer, max_samples);
-                  }
-               }
-               //                     if(decoder_bytes_decoded>0)
-               //                        DEBUG_AUDIO("[decode:mp3:%s] %p (%d) -> %p (%d) %ld %ld\n", decode_command_str[(int)zdata], input_buffer, input_buffer_size,
-               //                           output_buffer, output_buffer_size,fifo_get_read_index(),swap32(*((uint32_t *)(RTG_BASE+REG_ZZ_DECODER_FIFOTX))));
-               break;
-         }
-         break;
-      }
-      case REG_ZZ_USB_PROXY_CMD: {
-         usb_proxy_status = 1;
-         usb_proxy_pending = 1;
-         break;
-      }
-
-      case REG_ZZ_DEBUG: {
-         debug_lowlevel = zdata;
-         // Process debug message through ARM debug system
-         z3660_debug_arm_process_message(zdata);
-         break;
-      }
-      case REG_ZZ_CPU_FREQ:
-         printf("[REG_ZZ_CPU_FREQ] %lu MHz\n", zdata);
-         if((zdata>=CPUFREQ_MIN) && (zdata<=CPUFREQ_MAX))
-         {
-            //            configure_clk(zdata, 0, 1, 0);
-            if(preset_selected>=0)
-               env_file_vars_temp[preset_selected].cpufreq=zdata;
-         }
-         break;
-/*
-      // ARM core 2 execution
-      case REG_ZZ_ARM_RUN_HI:
-         arm_run_address = ((uint32_t) zdata) << 16;
-         break;
-      case REG_ZZ_ARM_RUN_LO:
-         // TODO checksum?
-         arm_run_address |= zdata;
-
-         *core1_addr = (uint32_t) core1_loop;
-         core1_addr2[0] = 0xe3e0000f; // mvn   r0, #15  -- loads 0xfffffff0
-         core1_addr2[1] = 0xe590f000; // ldr   pc, [r0] -- jumps to the address in that address
-
-         printf("[ARM_RUN] %lx\n", arm_run_address);
-         if (arm_run_address > 0) {
-            core1_trampoline = (volatile void (*)(
-                  volatile struct Z3660_ENV*)) arm_run_address;
-            printf("[ARM_RUN] signaling second core.\n");
-            Xil_DCacheFlush();
-            Xil_ICacheInvalidate();
-            core2_execute = 1;
-            Xil_DCacheFlush();
-            Xil_ICacheInvalidate();
-         } else {
-            core1_trampoline = 0;
-            core2_execute = 0;
-         }
-
-         // FIXME move this out of here
-         // sequence to reset cpu1 taken from https://xilinx-wiki.atlassian.net/wiki/spaces/A/pages/18842504/XAPP1079+Latest+Information
-
-         Xil_Out32(XSLCR_UNLOCK_ADDR, XSLCR_UNLOCK_CODE);
-         uint32_t RegVal = Xil_In32(A9_CPU_RST_CTRL);
-         RegVal |= A9_RST1_MASK;
-         Xil_Out32(A9_CPU_RST_CTRL, RegVal);
-         RegVal |= A9_CLKSTOP1_MASK;
-         Xil_Out32(A9_CPU_RST_CTRL, RegVal);
-         RegVal &= ~A9_RST1_MASK;
-         Xil_Out32(A9_CPU_RST_CTRL, RegVal);
-         RegVal &= ~A9_CLKSTOP1_MASK;
-         Xil_Out32(A9_CPU_RST_CTRL, RegVal);
-         Xil_Out32(XSLCR_LOCK_ADDR, XSLCR_LOCK_CODE);
-
-         dmb();
-         dsb();
-         isb();
-         asm("sev");
-         break;
-      case REG_ZZ_ARM_ARGC:
-         arm_run_env.argc = zdata;
-         break;
-      case REG_ZZ_ARM_ARGV0:
-         arm_run_env.argv[0] = ((uint32_t) zdata) << 16;
-         break;
-      case REG_ZZ_ARM_ARGV1:
-         arm_run_env.argv[0] |= zdata;
-         printf("ARG0 set: %lx\n", arm_run_env.argv[0]);
-         break;
-      case REG_ZZ_ARM_ARGV2:
-         arm_run_env.argv[1] = ((uint32_t) zdata) << 16;
-         break;
-      case REG_ZZ_ARM_ARGV3:
-         arm_run_env.argv[1] |= zdata;
-         printf("ARG1 set: %lx\n", arm_run_env.argv[1]);
-         break;
-      case REG_ZZ_ARM_ARGV4:
-         arm_run_env.argv[2] = ((uint32_t) zdata) << 16;
-         break;
-      case REG_ZZ_ARM_ARGV5:
-         arm_run_env.argv[2] |= zdata;
-         printf("ARG2 set: %lx\n", arm_run_env.argv[2]);
-         break;
-      case REG_ZZ_ARM_ARGV6:
-         arm_run_env.argv[3] = ((uint32_t) zdata) << 16;
-         break;
-      case REG_ZZ_ARM_ARGV7:
-         arm_run_env.argv[3] |= zdata;
-         printf("ARG3 set: %lx\n", arm_run_env.argv[3]);
-         break;
-      case REG_ZZ_ARM_EV_CODE:
-         arm_app_input_event_code = zdata;
-         arm_app_input_event_serial++;
-         arm_app_input_event_ack = 0;
-         break;
-*/
-
-      case REG_ZZ_OP_DATA: // idx + RGB data
-         op_data=zdata;
-//         printf("REG_ZZ_OP_DATA <= 0x%08X\n",zdata);
-         break;
-      case REG_ZZ_OP:
-//         printf("REG_ZZ_OP <= %d\n",zdata);
-         if(zdata==OP_PALETTE)
-         {
-            set_palette(op_data,OP_PALETTE);
-         }
-         else if(zdata==OP_PALETTE_HI)
-         {
-            set_palette(op_data,OP_PALETTE_HI);
-         }
-         break;
-      case REG_ZZ_OP_NOP:
-         printf("OP_NOP <= %ld\n",zdata);
-         break;
-      case REG_ZZ_OP_CAPTUREMODE:
-//         printf("CAPTUREMODE <= %ld\n",zdata);
-         //            zz_set_monswitch(!zdata);
-         break;
-      case REG_ZZ_JIT_ENABLE:
-         printf("[REG_ZZ_JIT_ENABLE] %ld\n", zdata);
-         shared->jit_enabled=zdata;
-         break;
-      case REG_ZZ_BOOTMODE:
-         if(preset_selected>=0)
-         {
-            if(zdata<BOOTMODE_NUM)
-            {
-               printf("BOOTMODE %ld (%s)\n",zdata,bootmode_names[zdata]);
-               if(preset_selected>=0)
-                  env_file_vars_temp[preset_selected].boot_mode=zdata;
-            }
-            else
-            {
-               printf("BOOTMODE %ld unknown\n",zdata);
-               env_file_vars_temp[preset_selected].boot_mode=0;
-            }
-         }
-         break;
-      case REG_ZZ_APPLY_BOOTMODE:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               printf("Apply BOOTMODE %d (%s)\n",env_file_vars_temp[preset_selected].boot_mode,bootmode_names[env_file_vars_temp[preset_selected].boot_mode]);
-               piscsi_shutdown();
-               if(write_env_files_boot(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else if(zdata==0x5A5A)
-         {
-            piscsi_shutdown();
-            hard_reboot();
-         }
-         else
-         {
-            printf("Apply BOOTMODE magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_APPLY_SCSI:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               printf("Apply SCSI\n");
-               piscsi_shutdown();
-               if(write_env_files_scsi(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else
-         {
-            printf("Apply SCSI magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_APPLY_ADF:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               printf("Apply ADF\n");
-               piscsi_shutdown();
-               if(write_env_files_adf(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else
-         {
-            printf("Apply ADF magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_APPLY_MISC:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               printf("Apply MISC\n");
-               piscsi_shutdown();
-               if(write_env_files_misc(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else
-         {
-            printf("Apply BOOTMODE magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_APPLY_PRESET:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               piscsi_shutdown();
-               if(write_env_files_preset(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else
-         {
-            printf("Apply BOOTMODE magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_PRESET_SEL:
-         if(zdata<=7)
-         {
-            preset_selected=zdata;
-            printf("[ENV] Preset %d selected\n",preset_selected);
-            load_preset_to_config();
-
-         }
-         else if(zdata==8)
-         {
-            preset_selected=8;
-            memcpy(&temp_config,&default_config,sizeof(CONFIG));
-            printf("[ENV] Default preset selected (z3660cfg.txt file)\n");
-         }
-         else
-            printf("[ENV] ERROR preset selected %ld out of range\n",zdata);
-         break;
-      case REG_ZZ_APPLY_ALL:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0)
-            {
-               read_preset_name();
-               piscsi_shutdown();
-               if(write_env_files(&env_file_vars_temp[preset_selected])==1)
-                  hard_reboot();
-            }
-         }
-         else
-         {
-            printf("Apply ALL magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-      case REG_ZZ_SCSIBOOT_EN:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].scsiboot=zdata;
-            printf("SCSI BOOT %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_AUTOC_RAM_EN:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].autoconfig_ram=zdata;
-            printf("AUTOCONFIG RAM %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_AUTOC_RTG_EN:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].autoconfig_rtg=zdata;
-            printf("AUTOCONFIG RTG %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_CPU_RAM_EN:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].cpu_ram=zdata;
-            printf("CPU RAM %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_MOUNT_SD_0x76:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].mount_sd_0x76=zdata;
-            printf("MOUNT SD 0x76 %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_MOUNT_SD_ROOT:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].mount_sd_root=zdata;
-            printf("MOUNT SD ROOT %s\n",zdata?"enabled":"disabled");
-         }
-         break;
-      case REG_ZZ_MONITOR_SWITCH:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].monitor_switch=zdata;
-            printf("MONITOR SWITCH 0x%02lX\n",zdata);
-         }
-         break;
-      case REG_ZZ_KS_SEL:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].kickstart=zdata;
-            //printf("KICKSTART SELECT %ld\n",zdata);
-         }
-         break;
-      case REG_ZZ_EXT_KS_SEL:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].ext_kickstart=zdata;
-            //printf("EXT KICKSTART SELECT %ld\n",zdata);
-         }
-         break;
-      case REG_ZZ_SCSI_SEL_0:
-      case REG_ZZ_SCSI_SEL_1:
-      case REG_ZZ_SCSI_SEL_2:
-      case REG_ZZ_SCSI_SEL_3:
-      case REG_ZZ_SCSI_SEL_4:
-      case REG_ZZ_SCSI_SEL_5:
-      case REG_ZZ_SCSI_SEL_6:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].scsi_num[(address-REG_ZZ_SCSI_SEL_0)>>2]=zdata-1;
-            //printf("SCSI SELECT %ld\n",zdata);
-         }
-         break;
-      case REG_ZZ_ADF_SEL_0:
-      case REG_ZZ_ADF_SEL_1:
-      case REG_ZZ_ADF_SEL_2:
-      case REG_ZZ_ADF_SEL_3:
-      case REG_ZZ_ADF_SEL_4:
-      case REG_ZZ_ADF_SEL_5:
-      case REG_ZZ_ADF_SEL_6:
-      case REG_ZZ_ADF_SEL_7:
-         if(preset_selected>=0)
-         {
-            env_file_vars_temp[preset_selected].adf_num[(address-REG_ZZ_ADF_SEL_0)>>2]=zdata-1;
-            //printf("ADF SELECT %ld\n",zdata);
-         }
-         break;
-      case REG_ZZ_KS_SEL_TXT:
-      {
-         int j=0;
-         char c=-1;
-         switch(zdata)
-         {
-            case 0:
-            {
-               char string[]="Amiga mother board kickstart";
-               while(c!=0)
-               {
-                  c=string[j];
-                  *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j)=c;
-                  j++;
-                  /*printf("%c",c);*/
-               }
-               for(c=0;c<4-(j&3);c++)
-                  *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j+c)=0;
-               /*printf("\n");*/
-               break;
-            }
-#define KICKSTART(X) case X:\
-      while(c!=0)\
-      {\
-         c=temp_config.kickstart ## X[j];\
-         *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j)=c;\
-         j++;\
-         /*printf("%c",c);*/\
-      }\
-      for(c=0;c<4-(j&3);c++)\
-      *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j+c)=0;\
-      /*if(j>1)\
-                        printf("\n");*/\
-            break;
-            KICKSTART(1)
-            KICKSTART(2)
-            KICKSTART(3)
-            KICKSTART(4)
-            KICKSTART(5)
-            KICKSTART(6)
-            KICKSTART(7)
-            KICKSTART(8)
-            KICKSTART(9)
-            }
-         }
-         break;
-         case REG_ZZ_EXT_KS_SEL_TXT:
-         {
-            int j=0;
-            char c=-1;
-            switch(zdata)
-            {
-            case 0:
-            {
-               char string[]="Amiga mother board ext kickstart";
-               while(c!=0)
-               {
-                  c=string[j];
-                  *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j)=c;
-                  j++;
-                  /*printf("%c",c);*/
-               }
-               for(c=0;c<4-(j&3);c++)
-                  *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j+c)=0;
-               /*printf("\n");*/
-               break;
-            }
-#define EXT_KICKSTART(X) case X:\
-      while(c!=0)\
-      {\
-         c=temp_config.ext_kickstart ## X[j];\
-         *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j)=c;\
-         j++;\
-         /*printf("%c",c);*/\
-      }\
-      for(c=0;c<4-(j&3);c++)\
-      *(char*)(RTG_BASE+REG_ZZ_SEL_KS_TXT+j+c)=0;\
-      /*if(j>1)\
-                        printf("\n");*/\
-            break;
-            EXT_KICKSTART(1)
-            EXT_KICKSTART(2)
-            EXT_KICKSTART(3)
-            EXT_KICKSTART(4)
-            EXT_KICKSTART(5)
-            EXT_KICKSTART(6)
-            EXT_KICKSTART(7)
-            EXT_KICKSTART(8)
-            EXT_KICKSTART(9)
-         }
-      }
-      break;
-      case REG_ZZ_SCSI_SEL_TXT:
-      {
-         int j=0;
-         char c=-1;
-         if(zdata<=19)
-         {
-            while(c!=0)
-            {
-               c=temp_config.hdf[zdata][j];
-               *(char*)(RTG_BASE+REG_ZZ_SEL_SCSI_TXT+j)=c;
-               j++;
-            }
-            for(c=0;c<4-(j&3);c++)
-               *(char*)(RTG_BASE+REG_ZZ_SEL_SCSI_TXT+j+c)=0;
-         }
-      }
-      break;
-      case REG_ZZ_ADF_SEL_TXT:
-      {
-         int j=0;
-         char c=-1;
-         if(zdata<=19)
-         {
-            while(c!=0)
-            {
-               c=temp_config.hdf[zdata][j];
-               *(char*)(RTG_BASE+REG_ZZ_SEL_ADF_TXT+j)=c;
-               j++;
-            }
-            for(c=0;c<4-(j&3);c++)
-               *(char*)(RTG_BASE+REG_ZZ_SEL_ADF_TXT+j+c)=0;
-         }
-      }
-      break;
-      case REG_ZZ_PRESET_SEL_TXT:
-      {
-         int j=0;
-         char c=-1;
-         if(zdata<=7)
-         {
-            while(c!=0)
-            {
-               c=env_file_vars_temp[zdata].preset_name[j];
-               *(char*)(RTG_BASE+REG_ZZ_SEL_PRESET_TXT+j)=c;
-               j++;
-            }
-            for(c=0;c<4-(j&3);c++)
-               *(char*)(RTG_BASE+REG_ZZ_SEL_PRESET_TXT+j+c)=0;
-         }
-      }
-      break;
-      case REG_ZZ_TEST_ENABLE:
-         if(preset_selected>=0)
-            env_file_vars_temp[preset_selected].enable_test=zdata;
-         printf("TEST ENABLE %s\n",zdata?"enabled":"disabled");
-         break;
-      case REG_ZZ_BPTON:
-         env_file_vars_temp[preset_selected].bp_ton=zdata*(TON_MAX/SLIDER_BPTON_MAX);
-         printf("BP_TON = %7.1f us\n",env_file_vars_temp[preset_selected].bp_ton*1e6);
-         test_beeper(ENV_INT_TON,ENV_INT_TOFF);
-         break;
-      case REG_ZZ_BPTOFF:
-         env_file_vars_temp[preset_selected].bp_toff=zdata*(TOFF_MAX/SLIDER_BPTOFF_MAX);
-         printf("BP_TOFF = %7.1f ms\n",env_file_vars_temp[preset_selected].bp_toff*1e3);
-         test_beeper(ENV_INT_TON,ENV_INT_TOFF);
-         break;
-      case REG_ZZ_DELETE_PRESET:
-         if(zdata==0x55AA)
-         {
-            if(preset_selected>=0 && preset_selected<=7)
-            {
-               printf("Delete Preset %d\n",preset_selected);
-               if(delete_selected_preset())
-               {
-                  preset_selected=8;
-                  printf("[ENV] Preset %d selected\n",preset_selected);
-                  load_preset_to_config();
-
-                  read_preset_name();
-                  piscsi_shutdown();
-                  if(write_env_files(&env_file_vars_temp[preset_selected])==1)
-                     hard_reboot();
-               }
-            }
-         }
-         else
-         {
-            printf("Delete Preset magic code not valid: 0x%lx\n",zdata);
-         }
-         break;
-         
-      // MPEG acceleration register writes
-      case REG_ZZ_MPEG_CMD_OP: {
-//         printf("[MPEG RTG] MPEG command 0x%lx received\n", (unsigned long)zdata);
-         // Forward MPEG commands to dedicated handler
-         mpeg_param_registers[4] = z3660_mpeg_process_command(zdata);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_PARAM0:
-      case REG_ZZ_MPEG_PARAM1:
-      case REG_ZZ_MPEG_PARAM2:
-      case REG_ZZ_MPEG_PARAM3:
-      case REG_ZZ_MPEG_PARAM4: {
-         // Store MPEG parameters for ARM
-         int param_idx = (address - REG_ZZ_MPEG_PARAM0) / 4;
-         mpeg_param_registers[param_idx] = zdata;
-         if(debug_console.debug_rtg)
-            printf("[RTG MPEG] Param%d write: 0x%lx\n", param_idx, (unsigned long)zdata);
-         break;
-      }
-/*
-      case REG_ZZ_MPEG_COUNT: {
-         // Store data length or frame count
-         printf("[RTG MPEG] Count write: %lu\n", (unsigned long)zdata);
-         break;
-      }
-      
-      case REG_ZZ_MPEG_INFO: {
-         // Store decoder information/control
-         printf("[RTG MPEG] Info write: 0x%lx\n", (unsigned long)zdata);
-         break;
-      }
-*/
-      // Implement MPEG FIFO registers
-      case REG_ZZ_MPEG_FIFOTX: {
-         // Set FIFO write index (68k -> ARM)
-         fifo_write_index = zdata;
-         extern uint32_t fifo_size;
-         extern uint8_t *fifo_buffer;
-         Xil_L1DCacheFlushRange((uintptr_t)fifo_buffer, fifo_size);
-//         printf("[RTG MPEG] FIFO TX write index set: %lu\n", (unsigned long)zdata);
-         break;
-      }
-/*
-      case REG_ZZ_MPEG_FIFORX: {
-         // Set FIFO read index (ARM -> 68k)
-         fifo_read_index = zdata;
-//         printf("[RTG MPEG] FIFO RX read index set: %lu\n", (unsigned long)zdata);
-         break;
-      }
-      case REG_ZZ_MPEG_FIFO_SIZE: {
-         // Set FIFO buffer size
-         mpeg_param_registers[2] = zdata; // Store size in param2
-//         printf("[RTG MPEG] FIFO size set: %lu bytes\n", (unsigned long)zdata);
-         break;
-      }
-      case REG_ZZ_MPEG_FIFO_ADDR: {
-         // Set FIFO buffer address
-         mpeg_param_registers[3] = zdata; // Store address in param3
-//         printf("[RTG MPEG] FIFO address set: 0x%lx\n", (unsigned long)zdata);
-         // Synchronize FIFO registers
-         z3660_mpeg_sync_fifo_registers();
-         break;
-      }
-*/
-      case REG_ZZ_OVERLAY_XSTART: {
-         overlay_x=zdata;
-         if(debug_console.debug_rtg)
-            printf("[RTG OVERLAY] XSTART write: 0x%x\n", overlay_x);
-         break;
-      }
-      case REG_ZZ_OVERLAY_YSTART: {
-         overlay_y=zdata;
-         if(debug_console.debug_rtg)
-            printf("[RTG OVERLAY] YSTART write: 0x%x\n", overlay_y);
-         break;
-      }
-      case REG_ZZ_OVERLAY_WIDTH: {
-         overlay_w=zdata;
-         if(debug_console.debug_rtg)
-            printf("[RTG OVERLAY] WIDTH write: 0x%x\n", overlay_w);
-         break;
-      }
-      case REG_ZZ_OVERLAY_HEIGHT: {
-         overlay_h=zdata;
-         if(overlay_is_enabled)
-         {
-            enable_overlay(); // refresh overlay config if already enabled
-         }
-         if(debug_console.debug_rtg)
-            printf("[RTG OVERLAY] HEIGHT write: 0x%x\n", overlay_h);
-         break;
-      }
-      default:
-         if(debug_console.debug_rtg)
-            printf("Write to unknown %08x RTG register\n", (unsigned int)address);
-         break;
-    }
+   /* Stage 3c: the switch was consolidated into the portable library dispatcher
+    * (rtg_reg_dispatch.c). Service registers delegate to the rtg_services_t
+    * callbacks (implemented in rtg_services_fw.c). */
+   rtg_reg_write(zaddr,zdata);
 }
 
-void audio_reset(void)
+/* ---------------------------------------------------------------------------
+ * Implementation of the RTG library HAL (rtg_hal.h).
+ * The RTG library does not access physical memory directly; it uses these functions.
+ * In the firmware they delegate to write_rtg_register()/read_rtg_register().
+ * An emulator would implement its own version.
+ * ------------------------------------------------------------------------- */
+void rtg_hal_write_reg(uint32_t addr, uint32_t val)
 {
-   audio_set_interrupt_enabled(0);
-   audio_silence();
-   audio_init_i2s();
+    write_rtg_register(addr, val);
+}
+/* The 3D engine draws straight into the bitmap and answers nothing until it is done, so anything
+ * that is about to touch those pixels has to have the picture finished first. A blit is the usual
+ * one: without this the blitter reads the bitmap while the core is still writing it, which is what
+ * a menu with text drawn through blits looks like when it is half updated. */
+extern void rix3d_sync(void);
+
+void rtg_hal_write_value_to_reg(uint32_t addr, uint32_t val)
+{
+   if (addr == (uint32_t)REG_ZZ_BLITTER_DMA_OP)
+   {
+      rix3d_sync();
+   }
+   *(uint32_t*)(rtg_base + addr)=val;
+}
+uint32_t rtg_hal_read_value_from_reg(uint32_t addr)
+{
+   return *(uint32_t*)(rtg_base + addr);
+}
+
+uint32_t rtg_hal_read_reg(uint32_t addr)
+{
+    return read_rtg_register(addr);
+}
+
+void *rtg_hal_mem_ptr(uintptr_t offset)
+{
+    return (void *)(rtg_base + offset);
+}
+
+void *rtg_hal_amiga_ptr(uint32_t amiga_addr)
+{
+    /* ARM32 firmware: the 32-bit Amiga pointer IS the ARM address (same
+     * address space). No translation. */
+    return (void *)(uintptr_t)amiga_addr;
+}
+
+uint32_t rtg_hal_amiga_ptr_inv(const void *ptr)
+{
+    /* ARM32 firmware: identity (the ARM pointer is the Amiga address). */
+    return (uint32_t)(uintptr_t)ptr;
+}
+
+void rtg_hal_invalidate_cache(uintptr_t addr, uint32_t len)
+{
+    /* The GPU writes through HP3, which shares the L2 with the ARM: a read without dropping the
+     * cached lines returns whatever the CPU had before the GPU wrote. */
+    Xil_DCacheInvalidateRange(addr, len);
+}
+
+void rtg_hal_flush_cache(uintptr_t addr, uint32_t len)
+{
+    /* Flush L1 and L2 so the VDMA (which reads the framebuffer via AXI) sees the
+     * CPU writes. The RTG framebuffer is mapped write-through, but L2 can retain
+     * dirty lines that the scanout would not see. */
+    Xil_L1DCacheFlushRange(addr, len);
+    Xil_L2CacheFlushRange(addr, len);
 }

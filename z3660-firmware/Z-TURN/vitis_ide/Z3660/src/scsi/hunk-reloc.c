@@ -16,6 +16,9 @@
 #endif
 
 #define DEBUG2 if(debug) printf
+/* Per-offset detail: ~200 lines per driver load that bury everything else
+ * useful in the log. Kept, but one level up: pass debug > 1 to see it. */
+#define DEBUG3 if(debug > 1) printf
 
 #define DEBUG_SPAMMY(...)
 #define DEBUG(...)
@@ -52,6 +55,59 @@ char *hunk_id_name(uint32_t index) {
    default:
       return "UNKNOWN HUNK TYPE";
    }
+}
+
+/* Make sure hunk_offsets[] (and hunk_sizes[], when it exists) can hold index+1 entries.
+ *
+ * WHY THIS IS NEEDED: num_hunks was only ever set by HUNKTYPE_HEADER. An AmigaOS filesystem
+ * handler is not a loadable executable - it is a resource with HUNK_CODE / HUNK_DATA hunks and
+ * no HUNK_HEADER at all - so num_hunks stayed at whatever malloc left there (0, or 1), the
+ * arrays below were allocated with that size, and every hunk after the first was written PAST
+ * the end of both: the heap of core0 got trashed, and reloc_hunk() then read hunk_offsets[target]
+ * out of memory it did not own. That is where the impossible pointers came from - the same one
+ * on every boot, since the heap layout only depends on build order (0x6E0A301C, then 0x67502E04
+ * with d1=0x67502F02 used as an address by "lea (a0,d1*4); move.l (a0),d1").
+ *
+ * Growth is by doubling from 8 entries and the old contents are copied over, so the offsets
+ * already handed out stay valid. There is no realloc() in this firmware; malloc+memcpy+free is
+ * used instead. */
+static int hunk_grow(HUNK_INFO *info, uint32_t need) {
+   if (need <= info->alloc_hunks)
+      return 0;
+
+   uint32_t n = info->alloc_hunks ? info->alloc_hunks : 8u;
+   while (n < need)
+      n *= 2u;
+
+   uint32_t *offs = malloc(n * sizeof(uint32_t));
+   if (!offs)
+      return -1;
+   uint32_t *szs = NULL;
+   if (info->hunk_sizes) {
+      szs = malloc(n * sizeof(uint32_t));
+      if (!szs) {
+         free(offs);
+         return -1;
+      }
+   }
+   for (uint32_t i = 0; i < info->alloc_hunks; i++) {
+      offs[i] = info->hunk_offsets[i];
+      if (szs)
+         szs[i] = info->hunk_sizes[i];
+   }
+   for (uint32_t i = info->alloc_hunks; i < n; i++) {      /* never trust what malloc returns */
+      offs[i] = 0;
+      if (szs)
+         szs[i] = 0;
+   }
+   free(info->hunk_offsets);
+   info->hunk_offsets = offs;
+   if (szs) {
+      free(info->hunk_sizes);
+      info->hunk_sizes = szs;
+   }
+   info->alloc_hunks = n;
+   return 0;
 }
 
 int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, int debug) {
@@ -92,8 +148,10 @@ int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, in
       }
       dsb();
       dmb();
-      info->hunk_sizes = malloc(info->num_hunks * 4);
-      info->hunk_offsets = malloc(info->num_hunks * 4);
+      /* A header that lies about the hunk count must not be able to shrink what is already
+         allocated, so ask the helper for at least num_hunks entries and let it grow. */
+      if (hunk_grow(info, info->num_hunks ? info->num_hunks : 1u) != 0)
+         return -1;
       for (uint32_t i = 0; i < info->table_size; i++) {
          READLW(info->hunk_sizes[i], f);
          DEBUG2("[HUNK_RELOC] [HEADER] Hunk %ld: size %ld (%.8lX)\n", i, info->hunk_sizes[i] * 4, info->hunk_sizes[i] * 4);
@@ -103,6 +161,8 @@ int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, in
       return 0;
       break;
    case HUNKTYPE_CODE:
+      if (hunk_grow(info, (uint32_t)info->current_hunk + 1u) != 0)
+         return -1;
       DEBUG2("[HUNK_RELOC] Hunk %d: CODE.\n", info->current_hunk);
       READLW(discard, f);
       info->hunk_offsets[info->current_hunk] = f_tell(f) - file_offset;
@@ -114,6 +174,8 @@ int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, in
       return 0;
       break;
    case HUNKTYPE_DATA:
+      if (hunk_grow(info, (uint32_t)info->current_hunk + 1u) != 0)
+         return -1;
       DEBUG2("[HUNK_RELOC] Hunk %d: DATA.\n", info->current_hunk);
       READLW(discard, f);
       info->hunk_offsets[info->current_hunk] = f_tell(f) - file_offset;
@@ -138,6 +200,14 @@ int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, in
             for(uint32_t i = 0; i < discard; i++) {
                READLW(offs32, f);
                DEBUG_SPAMMY("[HUNK_RELOC] [RELOC32] #%d: @%.8X in hunk %d\n", i + 1, offs32, cur_hunk);
+               /* reloc_hunks is a count, so it indexes hreloc[], which the caller declares as
+                  `HUNK_RELOC relocs[4096]`; every RELOC32 block is counted here and there was no
+                  bound at all, so a file with more relocations than that wrote past the end. */
+               if (info->reloc_hunks >= HUNK_RELOC_MAX) {
+                  printf("[HUNK] reloc table full (%u entries) - stopping\n",
+                         (unsigned)HUNK_RELOC_MAX);
+                  return -1;
+               }
                hreloc[info->reloc_hunks].offset = offs32;
                hreloc[info->reloc_hunks].src_hunk = info->current_hunk;
                hreloc[info->reloc_hunks].target_hunk = cur_hunk;
@@ -161,13 +231,27 @@ int process_hunk(uint32_t index, HUNK_INFO *info, FIL *f, HUNK_RELOC *hreloc, in
          }
          READLW(discard, f);
       } while (discard && !f_eof(f));
+      /* Return 0 like every other case: falling through to the `default` returned -1, and
+       * process_hunks() stops at the first -1 - so the driver's DATA and BSS hunks (every one
+       * after its symbol table) never got an entry in hunk_offsets[], and reloc_hunk() patched
+       * their pointers with whatever malloc had left there. Those pointers changed from boot to
+       * boot, which is why the guest walked into empty Zorro III space only sometimes
+       * (measured: bus error at 0x6E0A301C in exec's page-table walk, right after the FS
+       * copies). Measured in all three z3660_scsi.rom images: parsing stopped at the first
+       * SYMBOL, before hunk 1 (DATA) and hunk 2 (BSS) were ever seen. */
       return 0;
       break;
    case HUNKTYPE_BSS:
+      if (hunk_grow(info, (uint32_t)info->current_hunk + 1u) != 0)
+         return -1;
       DEBUG2("[HUNK_RELOC] Hunk %d: BSS.\n", info->current_hunk);
       READLW(discard, f);
       info->hunk_offsets[info->current_hunk] = f_tell(f) - file_offset;
       DEBUG2("[HUNK_RELOC] [BSS] Skipping BSS hunk. Size: %ld\n", discard * 4);
+      /* Remember it: this memory is NOT initialised by the copy and must be
+       * zeroed by the caller (see HUNK_INFO). */
+      info->bss_offset = f_tell(f) - file_offset;
+      info->bss_size   = discard * 4;
       add_size += (discard * 4);
       return 0;
       break;
@@ -190,7 +274,7 @@ void reloc_hunk(HUNK_RELOC *h, uint8_t *buf, HUNK_INFO *i, int debug) {
 
    uint32_t src = be32toh(*src_ptr);
    uint32_t dst = src + i->base_offset + rel;
-   DEBUG2("[HUNK-RELOC] %.8lX -> %.8lX\n", src, dst);
+   DEBUG3("[HUNK-RELOC] %.8lX -> %.8lX\n", src, dst);
    *src_ptr = htobe32(dst);
 }
 
@@ -209,12 +293,25 @@ void process_hunks(FIL *in, HUNK_INFO *h_info, HUNK_RELOC *r, uint32_t offset, i
    }
    end_parse:;
    DEBUG2("Done processing hunks.\n");
+   /* "Hunk ID: 00000000 (UNKNOWN HUNK TYPE)" at the end of a stream is normally just EOF: the
+      loader reads one long past the last hunk and finds 0 / padding. It is only a truncation if
+      the parse stopped well short of the file, so print both numbers and the gap - that is the
+      only way to tell "file truncated on the SD" from "nothing left to read".
+      Always compiled in on purpose: it is one line per file loaded, and a diagnostic that needs
+      a -D on the command line never gets built when someone else runs plain `make`. */
+   {
+      uint32_t consumed = (uint32_t)f_tell(in);
+      uint32_t total    = (uint32_t)f_size(in);
+      printf("[HUNK] parse end: file %lu B, consumed %lu B, left %lu B (hunks %u)\n",
+             (unsigned long)total, (unsigned long)consumed,
+             (unsigned long)(total - consumed), (unsigned)h_info->num_hunks);
+   }
 }
 
 void reloc_hunks(HUNK_RELOC *r, uint8_t *buf, HUNK_INFO *h_info, int debug) {
    DEBUG2("[HUNK-RELOC] Relocating %ld offsets.\n", h_info->reloc_hunks);
    for (uint32_t i = 0; i < h_info->reloc_hunks; i++) {
-      DEBUG2("[HUNK-RELOC] Relocating offset %ld.\n", i);
+      DEBUG3("[HUNK-RELOC] Relocating offset %ld.\n", i);
       reloc_hunk(&r[i], buf, h_info, debug);
    }
    DEBUG2("[HUNK-RELOC] Done relocating offsets.\n");

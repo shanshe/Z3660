@@ -13,6 +13,8 @@ typedef struct{
    uint32_t checksum32;
    uint32_t PacketCnt;
    uint32_t IncomingBytes;
+   uint32_t json_header_len;
+   uint32_t max_json_len;
    uint32_t filesize_scsirom;
    uint32_t checksum32_scsirom;
    uint32_t filesize_jed;

@@ -2,12 +2,19 @@
 #define _HUNK_RELOC_H_
 
 #include <ff.h>
+
+/* `HUNK_RELOC relocs[HUNK_RELOC_MAX]` is how the callers declare their table (scsi.h), so the
+   limit belongs here, next to the types it describes. The structs and enum below are commented
+   out on purpose: the live definitions are in scsi.h. */
+#define HUNK_RELOC_MAX 4096u
+
 /*
 typedef struct hunk_reloc_ {
     uint32_t src_hunk;
     uint32_t target_hunk;
     uint32_t offset;
 } HUNK_RELOC;
+
 
 typedef struct hunk_info_ {
     uint16_t current_hunk;

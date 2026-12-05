@@ -160,7 +160,7 @@ async function loadLocaleStrings() {
 // Función para cargar datos del sistema
 async function loadSystemInfo() {
     try {
-        const response = await fetch('/api/system');
+        const response = await fetch('/api/system', { cache: 'no-store' });
         if (!response.ok) {
             console.error('Error fetching system info:', response.status);
             return;
@@ -174,7 +174,9 @@ async function loadSystemInfo() {
         if (data.ip) {
             document.getElementById('ip').textContent = data.ip;
         }
-        if (data.free_mb !== undefined) {
+        if (data.free_value !== undefined && data.free_unit) {
+            document.getElementById('free').textContent = data.free_value + ' ' + data.free_unit;
+        } else if (data.free_mb !== undefined) {
             document.getElementById('free').textContent = data.free_mb + ' MB';
         }
         
@@ -187,7 +189,7 @@ async function loadSystemInfo() {
 // Carga las rutas disponibles para subir (llama a /api/dirs)
 async function loadDirs() {
     try {
-        const resp = await fetch('/api/dirs');
+        const resp = await fetch('/api/dirs', { cache: 'no-store' });
         if (!resp.ok) return;
         const j = await resp.json();
         const sel = document.getElementById('dest_select');
@@ -239,6 +241,35 @@ document.addEventListener('DOMContentLoaded', async function() {
                 statusEl.textContent = 'Error de red';
                 alert('Error de red: ' + e);
             }
+        });
+    }
+
+    const rebootBtn = document.getElementById('btn_reboot');
+    if (rebootBtn) {
+        rebootBtn.addEventListener('click', async () => {
+            const confirmReboot = confirm('¿Reiniciar el sistema ahora?');
+            if (!confirmReboot) {
+                return;
+            }
+
+            const statusEl = document.getElementById('upload_status');
+            if (statusEl) {
+                statusEl.textContent = 'Reiniciando...';
+            }
+            rebootBtn.disabled = true;
+
+            try {
+                await fetch('/api/reboot', { method: 'POST', cache: 'no-store' });
+            } catch (e) {
+                console.error('Reboot request failed', e);
+            }
+
+            setTimeout(() => {
+                if (statusEl) {
+                    statusEl.textContent = '';
+                }
+                rebootBtn.disabled = false;
+            }, 10000);
         });
     }
 });

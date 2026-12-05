@@ -1,5 +1,6 @@
 #include "checkbox.h"
 #include "textedit.h"
+#include "layout.h"
 #include <stdlib.h>
 #include "../config_file.h"
 
@@ -354,29 +355,33 @@ void recalculate_coords_checkboxes(void)
    cb_cpuram->x=win.x+270+80;
    cb_cpuram->y=win.y+74+16+16+16+16;
 
+   /* These two sit UNDER the boot-mode list. They used to be at a fixed offset, so
+    * the list grew into them when it went from 7 to 8 entries (Emu68). */
    cb_mount_sd_0x76->x=win.x+70+80;
-   cb_mount_sd_0x76->y=win.y+74+16+16+16+16+16;
+   cb_mount_sd_0x76->y=lay_content_top()+lay_boot_mount_sd_y();
 
    cb_mount_sd_root->x=win.x+70+80;
-   cb_mount_sd_root->y=win.y+74+16+16+16+16+16+16;
+   cb_mount_sd_root->y=lay_content_top()+lay_boot_mount_sd_root_y();
 
    for(int i=0;i<PRESET_CB_MAX;i++)
    {
-      cb_preset[i]->x=win.x+270+92;
-      cb_preset[i]->y=win.y+37+16+(Font->Height+5)*i;
+      cb_preset[i]->x=win.x+270+92    +lay_dx(TAB_PRESET);
+      cb_preset[i]->y=win.y+37+16+(Font->Height+5)*i +lay_dy(TAB_PRESET);
    }
 
-   cb_doubled_cursor->x=win.x+84+40;
-   cb_doubled_cursor->y=win.y+74+16+16+16+16+16;
+   /* The Info block sits low in a window sized for Boot, so it is nudged towards
+    * the middle of the space it has (see layout.h). */
+   cb_doubled_cursor->x=win.x+84+40 +lay_dx(TAB_INFO);
+   cb_doubled_cursor->y=win.y+74+16+16+16+16+16      +lay_dy(TAB_INFO);
 
-   cb_monitor_switch_CTS->x=win.x+84+40;
-   cb_monitor_switch_CTS->y=win.y+74+16+16+16+16+16+16;
-   cb_monitor_switch_SEL->x=win.x+84+40;
-   cb_monitor_switch_SEL->y=win.y+74+16+16+16+16+16+16+16;
-   cb_monitor_switch_CTS_level->x=win.x+84+180;
-   cb_monitor_switch_CTS_level->y=win.y+74+16+16+16+16+16+16;
-   cb_monitor_switch_SEL_level->x=win.x+84+180;
-   cb_monitor_switch_SEL_level->y=win.y+74+16+16+16+16+16+16+16;
+   cb_monitor_switch_CTS->x=win.x+84+40 +lay_dx(TAB_INFO);
+   cb_monitor_switch_CTS->y=win.y+74+16+16+16+16+16+16 +lay_dy(TAB_INFO);
+   cb_monitor_switch_SEL->x=win.x+84+40 +lay_dx(TAB_INFO);
+   cb_monitor_switch_SEL->y=win.y+74+16+16+16+16+16+16+16 +lay_dy(TAB_INFO);
+   cb_monitor_switch_CTS_level->x=win.x+84+180 +lay_dx(TAB_INFO);
+   cb_monitor_switch_CTS_level->y=win.y+74+16+16+16+16+16+16 +lay_dy(TAB_INFO);
+   cb_monitor_switch_SEL_level->x=win.x+84+180 +lay_dx(TAB_INFO);
+   cb_monitor_switch_SEL_level->y=win.y+74+16+16+16+16+16+16+16 +lay_dy(TAB_INFO);
 
 }
 void checkboxes_action(void)
