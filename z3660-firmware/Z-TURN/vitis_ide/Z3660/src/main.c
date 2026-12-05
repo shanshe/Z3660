@@ -625,6 +625,10 @@ extern uint32_t clken;
       }while(0)
 #define DISABLE_CPU_RAM_FPGA do{ DiscreteClear(REG0, FPGA_RAM_EN);\
       }while(0)
+#define ENABLE_CPU_RAM2_FPGA do{   DiscreteSet(REG0, FPGA_RAM2_EN);\
+      }while(0)
+#define DISABLE_CPU_RAM2_FPGA do{ DiscreteClear(REG0, FPGA_RAM2_EN);\
+      }while(0)
 #define ENABLE_MAPROM_FPGA do{   DiscreteSet(REG0, FPGA_MAPROM_EN);\
       }while(0)
 #define DISABLE_MAPROM_FPGA do{ DiscreteClear(REG0, FPGA_MAPROM_EN);\
@@ -2039,6 +2043,21 @@ int main()
       ENABLE_CPU_RAM_FPGA;
    else
       DISABLE_CPU_RAM_FPGA;
+
+   /* The second CPU RAM range, 0x10000000-0x17FFFFFF (REG0 bit 15). Without RTG autoconfig
+      the RTG sits at 0x10000000 (bit 13 = 0), so the range would shadow it: the FPGA only
+      obeys the bit, the firmware keeps that rule. It also needs the first range. */
+   if(config.cpu_ram2 && config.cpu_ram && config.autoconfig_rtg)
+   {
+      ENABLE_CPU_RAM2_FPGA;
+      printf("FPGA CPU RAM2 ENABLED (0x10000000-0x17FFFFFF)\n");
+   }
+   else
+   {
+      if(config.cpu_ram2)
+         printf("cpu_ram2 ignored: it needs cpu_ram YES and autoconfig_rtg YES\n");
+      DISABLE_CPU_RAM2_FPGA;
+   }
 
    if(config.autoconfig_rtg)
    {

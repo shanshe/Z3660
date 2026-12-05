@@ -200,6 +200,7 @@ const char *config_item_names[CONFITEM_NUM] = {
       "iso_file",
       "kickstart_file",
       "ext_kickstart_file",
+      "cpu_ram2",
 };
 const char *bootmode_names[BOOTMODE_NUM] = {
       "MOBOCPU",
@@ -491,6 +492,7 @@ void load_default_config(void)
    config.autoconfig_ram=0;
    config.autoconfig_rtg=0;
    config.cpu_ram=1;
+   config.cpu_ram2=0;
    config.mount_sd_0x76=0;
    config.mount_sd_root=0;
    config.resistor=800.0;
@@ -599,6 +601,10 @@ void write_config_file(char *filename)
    print_line(&fil,"# (YES or NO, in capitals)\n");
    print_line(&fil,"#cpu_ram NO\n");
    print_line(&fil,"cpu_ram YES\n");
+   print_line(&fil,"\n");
+   print_line(&fil,"# Second CPU RAM range at $10000000-$17FFFFFF (128 MB more, e.g. for Amiga UNIX)\n");
+   print_line(&fil,"# WHDLoad does not run with it (YES or NO, in capitals)\n");
+   print_line(&fil,"cpu_ram2 NO\n");
    print_line(&fil,"\n");
    print_line(&fil,"# MOUNT SD 0x76 partition\n");
    print_line(&fil,"# (YES or NO, in capitals)\n");
@@ -904,6 +910,7 @@ retry:
    config.autoconfig_ram=0;
    config.autoconfig_rtg=0;
    config.cpu_ram=1;
+   config.cpu_ram2=0;
    config.mount_sd_0x76=0;
    config.mount_sd_root=0;
    config.resistor=800.0;
@@ -1475,6 +1482,12 @@ retry:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
          config.arm_frequency=get_arm_frequency_type(cur_cmd);
          if(verbose) printf("[CFG] ARM Frequency %s Mhz\n", arm_frequency_names[config.arm_frequency]);
+         break;
+
+      case CONFITEM_CPU_RAM2:
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         config.cpu_ram2=get_yesno_type(cur_cmd);
+         if(verbose) printf("[CFG] CPU RAM2 %s.\n", yesno_names[config.cpu_ram2]);
          break;
 
       case CONFITEM_NONE:
