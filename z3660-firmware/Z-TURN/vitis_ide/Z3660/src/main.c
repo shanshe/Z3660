@@ -1201,6 +1201,79 @@ static unsigned int reset_sequences;
 int reset_time_counter=0;
 int reset_time_counter_max=60*4;
 void other_tasks(void);
+
+/* Core 1 loader. With a real 060 (boot mode CPU) core 1 is never started and waits in the boot
+   ROM's loop. The 68k can then put a core 1 program into board memory and have core 0 start it,
+   without a new BOOT.BIN: it fills the block at board offset C1LD_OFF (big-endian words, in the
+   MPEG FIFO's uncached megabyte) and writes C1LD_CMD_LOAD; core 0 copies the image into core 1's
+   region and starts core 1 the way the emulators are started (0xFFFFFFF0 + SEV).
+   Once per power cycle: core 1 is never reset from here (an SLCR reset of core 1 froze core 0),
+   so a second image needs a power cycle. In the emulator modes core 1 is taken and every
+   request is refused. */
+#define C1LD_OFF          0x07AFE000UL
+#define C1LD_MAGIC        0x43314C44UL   // "C1LD": the loader is there
+#define C1LD_CMD_LOAD     0x4C4F4144UL   // "LOAD"
+#define C1LD_CMD_STOP     0x53544F50UL   // "STOP": always refused, kept so a client gets an answer
+enum { C1LD_W_MAGIC, C1LD_W_CMD, C1LD_W_SRC, C1LD_W_SIZE, C1LD_W_ADDR, C1LD_W_ENTRY,
+       C1LD_W_STATUS, C1LD_W_COUNT,
+       C1LD_W_FEAT };     // what this firmware offers core 1 programs: C1LD_FEAT_* (none yet)
+/* C1LD_W_STATUS: 1 started; negative = refused, nothing changed:
+   -1 image not in board memory below the block, -2 target not in core 1's region,
+   -3 entry outside the image, -4 core 1 already runs (or an emulator owns it), -5 STOP */
+#define C1LD_REGION_LO    0x38000000UL   /* clear of Z3660_emu/Emu68 (0x30000000-) and its JIT pool */
+#define C1LD_REGION_HI    0x40000000UL
+static volatile uint32_t *c1ld;
+static int core1_started=0;
+static uint32_t c1ld_get(int w) { return __builtin_bswap32(c1ld[w]); }
+static void c1ld_put(int w, uint32_t v) { c1ld[w]=__builtin_bswap32(v); }
+static void core1_loader_init(int core1_taken)
+{
+   c1ld=(volatile uint32_t *)(rtg_base+C1LD_OFF);
+   core1_started=core1_taken;
+   c1ld_put(C1LD_W_CMD,0);
+   c1ld_put(C1LD_W_STATUS,0);
+   c1ld_put(C1LD_W_COUNT,0);
+   c1ld_put(C1LD_W_FEAT,0);
+   c1ld_put(C1LD_W_MAGIC,C1LD_MAGIC);
+}
+static void core1_loader_poll(void)
+{
+   uint32_t cmd=c1ld_get(C1LD_W_CMD);
+   if(cmd!=C1LD_CMD_LOAD && cmd!=C1LD_CMD_STOP)
+      return;
+   uint32_t src=c1ld_get(C1LD_W_SRC), size=c1ld_get(C1LD_W_SIZE);
+   uint32_t addr=c1ld_get(C1LD_W_ADDR), entry=c1ld_get(C1LD_W_ENTRY);
+   int32_t err=0;
+   if(core1_started)
+      err=-4;
+   else if(cmd==C1LD_CMD_STOP)
+      err=-5;
+   else if(src<0x00200000UL || src>=0x07A00000UL || size==0 || size>0x07A00000UL-src)
+      err=-1;
+   else if(addr<C1LD_REGION_LO || size>C1LD_REGION_HI-addr || (addr&3))
+      err=-2;
+   else if(entry<addr || entry>=addr+size || (entry&3))
+      err=-3;
+   if(err)
+   {
+      c1ld_put(C1LD_W_STATUS,(uint32_t)err);
+      c1ld_put(C1LD_W_CMD,0);
+      return;
+   }
+   memcpy((void *)addr,(const void *)(rtg_base+src),size);
+   /* Only the copied range leaves the caches: a whole Xil_DCacheFlush() holds up the L2's line
+      fills while it runs, and the 060, which keeps running here, then misses its RAM and takes
+      a bus error. */
+   Xil_DCacheFlushRange(addr,size);
+   *(volatile uint32_t *)0xFFFF0000=1;          // OCM, uncached
+   *(volatile uint32_t *)(0xFFFFFFF0)=entry;
+   dsb();
+   __asm__("sev");
+   core1_started=1;
+   c1ld_put(C1LD_W_COUNT,c1ld_get(C1LD_W_COUNT)+1);
+   c1ld_put(C1LD_W_STATUS,1);
+   c1ld_put(C1LD_W_CMD,0);
+}
 extern long int task_counter;
 
 int realcpu_reset_thread(struct pt *pt)
@@ -2587,6 +2660,7 @@ int main()
    // Check USB interrupt status BEFORE starting 060
 //   check_usb_interrupt_status("Before 060 startup");
    
+   core1_loader_init(emu==1);   // an emulator owns core 1
    CPLD_RESET_ARM(1); // CPLD RUN -> 060 RUN
    NBR_ARM(1);        // relinquish bus
    xc3_usleep(1000);
@@ -2639,6 +2713,14 @@ int main()
          }
          ethernet_thread(&pt_ethernet);
          usb_thread(&pt_usb);
+         {
+            static int core1_loader_counter=0;
+            if(++core1_loader_counter==40)
+            {
+               core1_loader_poll();
+               core1_loader_counter=0;
+            }
+         }
          other_tasks();
          task_counter++;
          break;
