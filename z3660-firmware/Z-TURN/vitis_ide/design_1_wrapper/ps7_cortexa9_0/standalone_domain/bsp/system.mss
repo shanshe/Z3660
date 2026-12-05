@@ -270,6 +270,18 @@ BEGIN DRIVER
  PARAMETER HW_INSTANCE = processing_av_system_audio_video_engine_video_axi_vdma_1
 END
 
+BEGIN DRIVER
+ PARAMETER DRIVER_NAME = axidma
+ PARAMETER DRIVER_VER = 9.17
+ PARAMETER HW_INSTANCE = processing_av_system_rix_cmd_dma
+END
+
+BEGIN DRIVER
+ PARAMETER DRIVER_NAME = llfifo
+ PARAMETER DRIVER_VER = 5.6
+ PARAMETER HW_INSTANCE = processing_av_system_rix_cmd_fifo
+END
+
 
 BEGIN LIBRARY
  PARAMETER LIBRARY_NAME = xilffs

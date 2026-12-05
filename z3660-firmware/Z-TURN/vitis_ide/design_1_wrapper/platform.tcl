@@ -644,3 +644,26 @@ platform generate -domains zynq_fsbl
 platform config -updatehw {C:/Users/shanshe/workspace/Z3660_export/design_1_wrapper.xsa}
 platform generate -domains 
 platform generate -domains freertos10_xilinx_ps7_cortexa9_0,standalone_domain,standalone_ps7_cortexa9_1,zynq_fsbl 
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains standalone_domain,standalone_ps7_cortexa9_1 
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains 
+platform active {design_1_wrapper}
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains freertos10_xilinx_ps7_cortexa9_0,standalone_domain,standalone_ps7_cortexa9_1 
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains freertos10_xilinx_ps7_cortexa9_0,standalone_domain,standalone_ps7_cortexa9_1 
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains freertos10_xilinx_ps7_cortexa9_0,standalone_domain,standalone_ps7_cortexa9_1 
+domain active {freertos10_xilinx_ps7_cortexa9_0}
+platform generate -domains standalone_domain,standalone_ps7_cortexa9_1,zynq_fsbl 
+bsp reload
+domain remove freertos10_xilinx_ps7_cortexa9_0
+platform generate -domains 
+platform write
+platform generate -domains 
+platform active {design_1_wrapper}
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains zynq_fsbl 
+platform config -updatehw {C:/Users/shanshe/OneDrive/Escritorio/z3660/design_1_wrapper.xsa}
+platform generate -domains standalone_domain,standalone_ps7_cortexa9_1,zynq_fsbl 
