@@ -71,7 +71,6 @@ proc create_report { reportName command } {
 }
 OPTRACE "synth_1" START { ROLLUP_AUTO }
 set_param chipscope.maxJobs 1
-set_msg_config -id {HDL-1065} -limit 10000
 OPTRACE "Creating in-memory project" START { }
 create_project -in_memory -part xc7z020clg400-3
 
@@ -86,12 +85,107 @@ set_property default_lib xil_defaultlib [current_project]
 set_property target_language Verilog [current_project]
 set_property ip_output_repo c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.cache/ip [current_project]
 set_property ip_cache_permissions {read write} [current_project]
+set_property include_dirs {
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX
+} [current_fileset]
 OPTRACE "Creating in-memory project" END { }
 OPTRACE "Adding files" START { }
-read_verilog C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/new/version.vh
+read_verilog {
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RasterizerCommands.vh
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RegisterAndDescriptorDefines.vh
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/PixelUtil.vh
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/new/version.vh
+}
 read_verilog -library xil_defaultlib {
   C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/new/video_formatter.v
   C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/new/cpuclk_iob.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/AttributeF2XConverter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/AttributeInterpolationX.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/AttributeInterpolator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/AttributeInterpolatorX.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/AttributePerspectiveCorrectionX.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/CoalesceAddrGen.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/CoalesceFiFo.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/Coalescer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/ColorBlender.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/ColorInterpolator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/ColorMixer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/ColorMixerSigned.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/CommandParser.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/ComputeRecip.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/FloatAdd.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/FloatMul.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/FloatRecip.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/FloatToInt.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/Fog.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FrameStreamingCore.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferAdapter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferMMU.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferPacker.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferReader.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferScissor.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferSerializer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferWriterClear.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FramebufferWriterStrobeGen.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/FunctionInterpolator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/IntToFloat.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/LeadingOneFinder.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/LinearAddressGenerator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/LodCalculator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/LogicOp.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/MemoryReadRequestGenerator.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/MipmapOptimizedRam.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/PagedMemoryReader.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/PerFragmentPipeline.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/PixelPipeline.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RasterIXCoreEF.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RasterIXRenderCore.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/Rasterizer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RegisterBank.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/StencilOp.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/StreamConcatFifo.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/StreamFramebuffer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/StreamSemaphore.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TestFunc.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TexEnv.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TextureBuffer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TextureFilter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TextureMappingUnit.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TextureSampler.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TriangleStreamF2XConverter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/TrueDualPortRam.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/ValueDelay.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/Float/ValueTrack.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/XACPCommandReadCredit.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/arbiter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_adapter.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_adapter_rd.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_adapter_wr.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_crossbar.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_crossbar_addr.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_crossbar_rd.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_crossbar_wr.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_register_rd.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/axi_register_wr.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axis/axis_broadcast.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/verilog-axi/priority_encoder.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/sfifo.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/3rdParty/skidbuffer.v
+  C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/rasterix/RasterIX/RasterIX_EF.v
   C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.srcs/sources_1/new/z3660.v
   C:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/hdl/design_1_wrapper.v
 }
@@ -145,17 +239,22 @@ set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDr
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_register_slice_0_1/design_1_axi_register_slice_0_1_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_register_slice_0_1/design_1_axi_register_slice_0_1_ooc.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_register_slice_1_0/design_1_axi_register_slice_1_0_clocks.xdc]
-set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_193/design_1_s00_regslice_193_clocks.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_dma_0_0/design_1_axi_dma_0_0.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_dma_0_0/design_1_axi_dma_0_0_clocks.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axi_protocol_convert_1_0/design_1_axi_protocol_convert_1_0_ooc.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_axis_subset_converter_0_0/design_1_axis_subset_converter_0_0_ooc.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_265/design_1_s00_regslice_265_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_pc_0/design_1_auto_pc_0_ooc.xdc]
-set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_194/design_1_s00_regslice_194_clocks.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_266/design_1_s00_regslice_266_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_pc_1/design_1_auto_pc_1_ooc.xdc]
-set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_192/design_1_s00_regslice_192_clocks.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_264/design_1_s00_regslice_264_clocks.xdc]
 set_property used_in_synthesis false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_cc_0/design_1_auto_cc_0_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_cc_0/design_1_auto_cc_0_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_cc_0/design_1_auto_cc_0_ooc.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_pc_2/design_1_auto_pc_2_ooc.xdc]
-set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_195/design_1_s00_regslice_195_clocks.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_s00_regslice_267/design_1_s00_regslice_267_clocks.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_pc_3/design_1_auto_pc_3_ooc.xdc]
+set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/ip/design_1_auto_pc_4/design_1_auto_pc_4_ooc.xdc]
 set_property used_in_implementation false [get_files -all c:/Users/shanshe/OneDrive/Escritorio/z3660/z3660.gen/sources_1/bd/design_1/design_1_ooc.xdc]
 
 OPTRACE "Adding files" END { }

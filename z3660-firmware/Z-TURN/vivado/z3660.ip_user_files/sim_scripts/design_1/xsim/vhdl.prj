@@ -2,6 +2,7 @@ vhdl xil_defaultlib  \
 "../../../bd/design_1/ip/design_1_proc_sys_reset_1_0/sim/design_1_proc_sys_reset_1_0.vhd" \
 "../../../bd/design_1/ip/design_1_rst_ps7_0_200M_1_1/sim/design_1_rst_ps7_0_200M_1_1.vhd" \
 "../../../bd/design_1/ip/design_1_axi_vdma_0_1/sim/design_1_axi_vdma_0_1.vhd" \
+"../../../bd/design_1/ip/design_1_axi_vdma_0_2/sim/design_1_axi_vdma_0_2.vhd" \
 "../../../bd/design_1/ip/design_1_rst_ps7_0_200M_1_2/sim/design_1_rst_ps7_0_200M_1_2.vhd" \
 "../../../bd/design_1/ip/design_1_clk_wiz_0_0/proc_common_v3_00_a/hdl/src/vhdl/design_1_clk_wiz_0_0_conv_funs_pkg.vhd" \
 "../../../bd/design_1/ip/design_1_clk_wiz_0_0/proc_common_v3_00_a/hdl/src/vhdl/design_1_clk_wiz_0_0_proc_common_pkg.vhd" \

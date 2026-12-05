@@ -46,7 +46,7 @@ if { [string first $scripts_vivado_version $current_vivado_version] == -1 } {
 
 # The design that will be created by this Tcl script contains the following 
 # module references:
-# z3660, cpuclk_iob, video_formatter
+# z3660, RasterIX_EF, cpuclk_iob, video_formatter
 
 # Please add the sources of those modules before sourcing this Tcl script.
 
@@ -142,15 +142,17 @@ xilinx.com:ip:axi_dwidth_converter:2.1\
 xilinx.com:ip:axi_protocol_converter:2.1\
 xilinx.com:ip:axi_register_slice:2.1\
 xilinx.com:ip:xlconcat:2.1\
+xilinx.com:ip:axi_fifo_mm_s:4.3\
+xilinx.com:ip:xlconstant:1.1\
 xilinx.com:ip:audio_formatter:1.0\
 xilinx.com:ip:axis_register_slice:1.1\
 xilinx.com:ip:i2s_transmitter:1.0\
 xilinx.com:ip:clk_wiz:6.0\
 xilinx.com:ip:xadc_wiz:3.3\
 xilinx.com:ip:axi_vdma:6.3\
-xilinx.com:ip:axis_data_fifo:2.0\
 xilinx.com:ip:util_vector_logic:2.0\
 xilinx.com:ip:xlslice:1.0\
+xilinx.com:ip:axis_data_fifo:2.0\
 "
 
    set list_ips_missing ""
@@ -177,6 +179,7 @@ set bCheckModules 1
 if { $bCheckModules == 1 } {
    set list_check_mods "\ 
 z3660\
+RasterIX_EF\
 cpuclk_iob\
 video_formatter\
 "
@@ -248,6 +251,10 @@ proc create_hier_cell_video { parentCell nameHier } {
 
   create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M00_AXI
 
+  create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI_LITE_overlay
+
+  create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M00_AXI_1
+
 
   # Create pins
   create_bd_pin -dir O hdmi_de
@@ -281,11 +288,6 @@ proc create_hier_cell_video { parentCell nameHier } {
     CONFIG.c_mm2s_max_burst_length {128} \
     CONFIG.c_num_fstores {1} \
   ] $axi_vdma_0
-
-
-  # Create instance: axis_data_fifo_0, and set properties
-  set axis_data_fifo_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_data_fifo:2.0 axis_data_fifo_0 ]
-  set_property CONFIG.FIFO_DEPTH {32} $axis_data_fifo_0
 
 
   # Create instance: util_vector_logic_0, and set properties
@@ -326,16 +328,54 @@ proc create_hier_cell_video { parentCell nameHier } {
   set axi_interconnect_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_interconnect_1 ]
   set_property -dict [list \
     CONFIG.NUM_MI {1} \
+    CONFIG.NUM_SI {1} \
     CONFIG.S00_HAS_REGSLICE {4} \
+    CONFIG.S01_HAS_REGSLICE {4} \
   ] $axi_interconnect_1
+
+
+  # Create instance: axi_vdma_1, and set properties
+  set axi_vdma_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_vdma:6.3 axi_vdma_1 ]
+  set_property -dict [list \
+    CONFIG.c_include_mm2s_dre {1} \
+    CONFIG.c_include_s2mm {0} \
+    CONFIG.c_m_axi_mm2s_data_width {32} \
+    CONFIG.c_mm2s_genlock_mode {0} \
+    CONFIG.c_mm2s_linebuffer_depth {512} \
+    CONFIG.c_mm2s_max_burst_length {128} \
+    CONFIG.c_num_fstores {1} \
+  ] $axi_vdma_1
+
+
+  # Create instance: axis_data_fifo_0, and set properties
+  set axis_data_fifo_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_data_fifo:2.0 axis_data_fifo_0 ]
+  set_property CONFIG.FIFO_DEPTH {32} $axis_data_fifo_0
+
+
+  # Create instance: axis_data_fifo_1, and set properties
+  set axis_data_fifo_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_data_fifo:2.0 axis_data_fifo_1 ]
+  set_property CONFIG.FIFO_DEPTH {32} $axis_data_fifo_1
+
+
+  # Create instance: axi_interconnect_0, and set properties
+  set axi_interconnect_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_interconnect_0 ]
+  set_property -dict [list \
+    CONFIG.NUM_MI {1} \
+    CONFIG.S00_HAS_REGSLICE {4} \
+  ] $axi_interconnect_0
 
 
   # Create interface connections
   connect_bd_intf_net -intf_net Conn2 [get_bd_intf_pins S_AXI_LITE] [get_bd_intf_pins axi_vdma_0/S_AXI_LITE]
+  connect_bd_intf_net -intf_net S_AXI_LITE_overlay_1 [get_bd_intf_pins S_AXI_LITE_overlay] [get_bd_intf_pins axi_vdma_1/S_AXI_LITE]
+  connect_bd_intf_net -intf_net axi_interconnect_0_M00_AXI [get_bd_intf_pins M00_AXI_1] [get_bd_intf_pins axi_interconnect_0/M00_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_1_M00_AXI [get_bd_intf_pins M00_AXI] [get_bd_intf_pins axi_interconnect_1/M00_AXI]
   connect_bd_intf_net -intf_net axi_vdma_0_M_AXIS_MM2S [get_bd_intf_pins axi_vdma_0/M_AXIS_MM2S] [get_bd_intf_pins axis_data_fifo_0/S_AXIS]
   connect_bd_intf_net -intf_net axi_vdma_0_M_AXI_MM2S [get_bd_intf_pins axi_vdma_0/M_AXI_MM2S] [get_bd_intf_pins axi_interconnect_1/S00_AXI]
+  connect_bd_intf_net -intf_net axi_vdma_1_M_AXIS_MM2S [get_bd_intf_pins axi_vdma_1/M_AXIS_MM2S] [get_bd_intf_pins axis_data_fifo_1/S_AXIS]
+  connect_bd_intf_net -intf_net axi_vdma_1_M_AXI_MM2S [get_bd_intf_pins axi_vdma_1/M_AXI_MM2S] [get_bd_intf_pins axi_interconnect_0/S00_AXI]
   connect_bd_intf_net -intf_net axis_data_fifo_0_M_AXIS [get_bd_intf_pins axis_data_fifo_0/M_AXIS] [get_bd_intf_pins video_formatter_0/m_axis_vid]
+  connect_bd_intf_net -intf_net axis_data_fifo_1_M_AXIS [get_bd_intf_pins axis_data_fifo_1/M_AXIS] [get_bd_intf_pins video_formatter_0/m_axis_ovl]
   connect_bd_intf_net -intf_net ctrl_1 [get_bd_intf_pins S_AXI] [get_bd_intf_pins video_formatter_0/S_AXI]
 
   # Create port connections
@@ -343,11 +383,11 @@ proc create_hier_cell_video { parentCell nameHier } {
   connect_bd_net -net axi_vdma_0_mm2s_introut [get_bd_pins axi_vdma_0/mm2s_introut] [get_bd_pins xlconcat_0/In1]
   connect_bd_net -net ext_reset_in_0_1 [get_bd_pins ext_reset_in] [get_bd_pins rst_ps7_0_200M_1/ext_reset_in] [get_bd_pins video_formatter_0/aresetn]
   connect_bd_net -net hdmi_intn_1 [get_bd_pins hdmi_intn] [get_bd_pins util_vector_logic_0/Op1]
-  connect_bd_net -net rst_ps7_0_200M_1_peripheral_aresetn [get_bd_pins rst_ps7_0_200M_1/peripheral_aresetn] [get_bd_pins peripheral_aresetn] [get_bd_pins axi_interconnect_1/S00_ARESETN] [get_bd_pins axi_interconnect_1/M00_ARESETN] [get_bd_pins axis_data_fifo_0/s_axis_aresetn]
-  connect_bd_net -net s_axi_aclk_0_1 [get_bd_pins s_axi_aclk] [get_bd_pins axi_vdma_0/s_axi_lite_aclk] [get_bd_pins video_formatter_0/S_AXI_ACLK]
-  connect_bd_net -net s_axi_aresetn_0_1 [get_bd_pins s_axi_aresetn] [get_bd_pins axi_vdma_0/axi_resetn] [get_bd_pins video_formatter_0/S_AXI_ARESETN]
-  connect_bd_net -net s_axis_aclk_1 [get_bd_pins s_axis_aclk] [get_bd_pins axi_interconnect_1/ACLK] [get_bd_pins axi_interconnect_1/S00_ACLK] [get_bd_pins axi_interconnect_1/M00_ACLK] [get_bd_pins axi_vdma_0/m_axi_mm2s_aclk] [get_bd_pins axi_vdma_0/m_axis_mm2s_aclk] [get_bd_pins axis_data_fifo_0/s_axis_aclk] [get_bd_pins rst_ps7_0_200M_1/slowest_sync_clk] [get_bd_pins video_formatter_0/m_axis_vid_aclk]
-  connect_bd_net -net s_axis_aresetn_1 [get_bd_pins rst_ps7_0_200M_1/interconnect_aresetn] [get_bd_pins aresetn] [get_bd_pins axi_interconnect_1/ARESETN]
+  connect_bd_net -net rst_ps7_0_200M_1_peripheral_aresetn [get_bd_pins rst_ps7_0_200M_1/peripheral_aresetn] [get_bd_pins peripheral_aresetn] [get_bd_pins axi_interconnect_1/S00_ARESETN] [get_bd_pins axi_interconnect_1/M00_ARESETN] [get_bd_pins axis_data_fifo_0/s_axis_aresetn] [get_bd_pins axis_data_fifo_1/s_axis_aresetn] [get_bd_pins axi_interconnect_0/S00_ARESETN] [get_bd_pins axi_interconnect_0/M00_ARESETN]
+  connect_bd_net -net s_axi_aclk_0_1 [get_bd_pins s_axi_aclk] [get_bd_pins axi_vdma_0/s_axi_lite_aclk] [get_bd_pins axi_vdma_1/s_axi_lite_aclk] [get_bd_pins video_formatter_0/S_AXI_ACLK]
+  connect_bd_net -net s_axi_aresetn_0_1 [get_bd_pins s_axi_aresetn] [get_bd_pins axi_vdma_0/axi_resetn] [get_bd_pins axi_vdma_1/axi_resetn] [get_bd_pins video_formatter_0/S_AXI_ARESETN]
+  connect_bd_net -net s_axis_aclk_1 [get_bd_pins s_axis_aclk] [get_bd_pins rst_ps7_0_200M_1/slowest_sync_clk] [get_bd_pins axi_interconnect_1/ACLK] [get_bd_pins axi_interconnect_1/S00_ACLK] [get_bd_pins axi_interconnect_1/M00_ACLK] [get_bd_pins axi_vdma_0/m_axi_mm2s_aclk] [get_bd_pins axi_vdma_0/m_axis_mm2s_aclk] [get_bd_pins axi_vdma_1/m_axi_mm2s_aclk] [get_bd_pins axi_vdma_1/m_axis_mm2s_aclk] [get_bd_pins axis_data_fifo_0/s_axis_aclk] [get_bd_pins axis_data_fifo_1/s_axis_aclk] [get_bd_pins axi_interconnect_0/ACLK] [get_bd_pins axi_interconnect_0/S00_ACLK] [get_bd_pins axi_interconnect_0/M00_ACLK] [get_bd_pins video_formatter_0/m_axis_vid_aclk] [get_bd_pins video_formatter_0/m_axis_ovl_aclk]
+  connect_bd_net -net s_axis_aresetn_1 [get_bd_pins rst_ps7_0_200M_1/interconnect_aresetn] [get_bd_pins aresetn] [get_bd_pins axi_interconnect_1/ARESETN] [get_bd_pins axi_interconnect_0/ARESETN]
   connect_bd_net -net util_vector_logic_0_Res [get_bd_pins util_vector_logic_0/Res] [get_bd_pins xlconcat_0/In0]
   connect_bd_net -net vid_clk_1 [get_bd_pins vid_clk] [get_bd_pins hdmi_clk] [get_bd_pins video_formatter_0/dvi_clk]
   connect_bd_net -net video_formatter_0_control_vblank [get_bd_pins video_formatter_0/control_vblank_out] [get_bd_pins control_vblank] [get_bd_pins xlslice_0/Din]
@@ -413,6 +453,10 @@ proc create_hier_cell_interconnect_matrix { parentCell nameHier } {
 
   create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M00_AXI
 
+  create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M08_AXI
+
+  create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M02_AXI
+
 
   # Create pins
   create_bd_pin -dir I -type clk S00_ACLK
@@ -432,7 +476,7 @@ proc create_hier_cell_interconnect_matrix { parentCell nameHier } {
     CONFIG.M02_HAS_REGSLICE {3} \
     CONFIG.M03_HAS_REGSLICE {3} \
     CONFIG.M04_HAS_REGSLICE {3} \
-    CONFIG.NUM_MI {8} \
+    CONFIG.NUM_MI {9} \
     CONFIG.S00_HAS_REGSLICE {4} \
     CONFIG.STRATEGY {1} \
   ] $axi_interconnect_0
@@ -474,18 +518,19 @@ proc create_hier_cell_interconnect_matrix { parentCell nameHier } {
   connect_bd_intf_net -intf_net Conn3 [get_bd_intf_pins S00_AXI] [get_bd_intf_pins axi_interconnect_0/S00_AXI]
   connect_bd_intf_net -intf_net Conn4 [get_bd_intf_pins M01_AXI] [get_bd_intf_pins axi_interconnect_0/M01_AXI]
   connect_bd_intf_net -intf_net Conn10 [get_bd_intf_pins M00_AXI] [get_bd_intf_pins axi_interconnect_0/M00_AXI]
-  connect_bd_intf_net -intf_net axi_interconnect_0_M02_AXI [get_bd_intf_pins M03_AXI] [get_bd_intf_pins axi_interconnect_0/M02_AXI]
+  connect_bd_intf_net -intf_net axi_interconnect_0_M02_AXI [get_bd_intf_pins M02_AXI] [get_bd_intf_pins axi_interconnect_0/M02_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_0_M03_AXI [get_bd_intf_pins M04_AXI] [get_bd_intf_pins axi_interconnect_0/M03_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_0_M04_AXI [get_bd_intf_pins M05_AXI] [get_bd_intf_pins axi_interconnect_0/M04_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_0_M05_AXI [get_bd_intf_pins M06_AXI] [get_bd_intf_pins axi_interconnect_0/M05_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_0_M06_AXI [get_bd_intf_pins M07_AXI] [get_bd_intf_pins axi_interconnect_0/M06_AXI]
   connect_bd_intf_net -intf_net axi_interconnect_0_M07_AXI [get_bd_intf_pins axi_interconnect_0/M07_AXI] [get_bd_intf_pins xadc_wiz_0/s_axi_lite]
+  connect_bd_intf_net -intf_net axi_interconnect_0_M08_AXI [get_bd_intf_pins M08_AXI] [get_bd_intf_pins axi_interconnect_0/M08_AXI]
 
   # Create port connections
   connect_bd_net -net ARESETN_1 [get_bd_pins rst_ps7_0_200M/interconnect_aresetn] [get_bd_pins interconnect_aresetn] [get_bd_pins axi_interconnect_0/ARESETN]
-  connect_bd_net -net S00_ACLK_1 [get_bd_pins S00_ACLK] [get_bd_pins axi_interconnect_0/ACLK] [get_bd_pins axi_interconnect_0/S00_ACLK] [get_bd_pins axi_interconnect_0/M00_ACLK] [get_bd_pins axi_interconnect_0/M01_ACLK] [get_bd_pins axi_interconnect_0/M02_ACLK] [get_bd_pins axi_interconnect_0/M03_ACLK] [get_bd_pins axi_interconnect_0/M04_ACLK] [get_bd_pins axi_interconnect_0/M05_ACLK] [get_bd_pins axi_interconnect_0/M06_ACLK] [get_bd_pins axi_interconnect_0/M07_ACLK] [get_bd_pins rst_ps7_0_200M/slowest_sync_clk] [get_bd_pins xadc_wiz_0/s_axi_aclk]
+  connect_bd_net -net S00_ACLK_1 [get_bd_pins S00_ACLK] [get_bd_pins rst_ps7_0_200M/slowest_sync_clk] [get_bd_pins xadc_wiz_0/s_axi_aclk] [get_bd_pins axi_interconnect_0/ACLK] [get_bd_pins axi_interconnect_0/S00_ACLK] [get_bd_pins axi_interconnect_0/M00_ACLK] [get_bd_pins axi_interconnect_0/M01_ACLK] [get_bd_pins axi_interconnect_0/M02_ACLK] [get_bd_pins axi_interconnect_0/M03_ACLK] [get_bd_pins axi_interconnect_0/M04_ACLK] [get_bd_pins axi_interconnect_0/M05_ACLK] [get_bd_pins axi_interconnect_0/M06_ACLK] [get_bd_pins axi_interconnect_0/M07_ACLK] [get_bd_pins axi_interconnect_0/M08_ACLK]
   connect_bd_net -net ext_reset_in_1 [get_bd_pins ext_reset_in] [get_bd_pins rst_ps7_0_200M/ext_reset_in]
-  connect_bd_net -net rst_ps7_0_200M_peripheral_aresetn [get_bd_pins rst_ps7_0_200M/peripheral_aresetn] [get_bd_pins peripheral_aresetn] [get_bd_pins axi_interconnect_0/S00_ARESETN] [get_bd_pins axi_interconnect_0/M00_ARESETN] [get_bd_pins axi_interconnect_0/M01_ARESETN] [get_bd_pins axi_interconnect_0/M02_ARESETN] [get_bd_pins axi_interconnect_0/M03_ARESETN] [get_bd_pins axi_interconnect_0/M04_ARESETN] [get_bd_pins axi_interconnect_0/M05_ARESETN] [get_bd_pins axi_interconnect_0/M06_ARESETN] [get_bd_pins axi_interconnect_0/M07_ARESETN] [get_bd_pins xadc_wiz_0/s_axi_aresetn]
+  connect_bd_net -net rst_ps7_0_200M_peripheral_aresetn [get_bd_pins rst_ps7_0_200M/peripheral_aresetn] [get_bd_pins peripheral_aresetn] [get_bd_pins xadc_wiz_0/s_axi_aresetn] [get_bd_pins axi_interconnect_0/S00_ARESETN] [get_bd_pins axi_interconnect_0/M00_ARESETN] [get_bd_pins axi_interconnect_0/M01_ARESETN] [get_bd_pins axi_interconnect_0/M02_ARESETN] [get_bd_pins axi_interconnect_0/M03_ARESETN] [get_bd_pins axi_interconnect_0/M04_ARESETN] [get_bd_pins axi_interconnect_0/M05_ARESETN] [get_bd_pins axi_interconnect_0/M06_ARESETN] [get_bd_pins axi_interconnect_0/M07_ARESETN] [get_bd_pins axi_interconnect_0/M08_ARESETN]
 
   # Restore current instance
   current_bd_instance $oldCurInst
@@ -789,6 +834,10 @@ proc create_hier_cell_audio_video_engine { parentCell nameHier } {
 
   create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M00_AXI
 
+  create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI_LITE_overlay
+
+  create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 M_AXI_1
+
 
   # Create pins
   create_bd_pin -dir I -type clk s_axis_aud_aclk
@@ -848,6 +897,9 @@ proc create_hier_cell_audio_video_engine { parentCell nameHier } {
   ] $axi_interconnect_0
 
 
+  # Create instance: axi_register_slice_1, and set properties
+  set axi_register_slice_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_register_slice_1 ]
+
   # Create interface connections
   connect_bd_intf_net -intf_net Conn2 [get_bd_intf_pins s_axi_ctrl] [get_bd_intf_pins i2s_transmitter_0/s_axi_ctrl]
   connect_bd_intf_net -intf_net Conn3 [get_bd_intf_pins M_AXI] [get_bd_intf_pins axi_register_slice_0/M_AXI]
@@ -855,27 +907,30 @@ proc create_hier_cell_audio_video_engine { parentCell nameHier } {
   connect_bd_intf_net -intf_net Conn5 [get_bd_intf_pins S_AXI_LITE] [get_bd_intf_pins video/S_AXI_LITE]
   connect_bd_intf_net -intf_net Conn6 [get_bd_intf_pins s_axi_lite1] [get_bd_intf_pins audio_formatter_0/s_axi_lite]
   connect_bd_intf_net -intf_net S00_AXI_1 [get_bd_intf_pins axi_interconnect_0/S00_AXI] [get_bd_intf_pins audio_formatter_0/m_axi_mm2s]
+  connect_bd_intf_net -intf_net S_AXI_LITE_overlay_1 [get_bd_intf_pins S_AXI_LITE_overlay] [get_bd_intf_pins video/S_AXI_LITE_overlay]
   connect_bd_intf_net -intf_net audio_formatter_0_m_axis_mm2s [get_bd_intf_pins audio_formatter_0/m_axis_mm2s] [get_bd_intf_pins axis_register_slice_0/S_AXIS]
   connect_bd_intf_net -intf_net axi_interconnect_0_M00_AXI [get_bd_intf_pins M00_AXI] [get_bd_intf_pins axi_interconnect_0/M00_AXI]
+  connect_bd_intf_net -intf_net axi_register_slice_1_M_AXI [get_bd_intf_pins M_AXI_1] [get_bd_intf_pins axi_register_slice_1/M_AXI]
   connect_bd_intf_net -intf_net axis_register_slice_0_M_AXIS [get_bd_intf_pins axis_register_slice_0/M_AXIS] [get_bd_intf_pins i2s_transmitter_0/s_axis_aud]
   connect_bd_intf_net -intf_net video_M00_AXI [get_bd_intf_pins axi_register_slice_0/S_AXI] [get_bd_intf_pins video/M00_AXI]
+  connect_bd_intf_net -intf_net video_M00_AXI_1 [get_bd_intf_pins video/M00_AXI_1] [get_bd_intf_pins axi_register_slice_1/S_AXI]
 
   # Create port connections
-  connect_bd_net -net M00_ACLK_1 [get_bd_pins M00_ACLK] [get_bd_pins axi_interconnect_0/ACLK] [get_bd_pins axi_interconnect_0/M00_ACLK] [get_bd_pins rst_ps7_0_200M_1/slowest_sync_clk]
+  connect_bd_net -net M00_ACLK_1 [get_bd_pins M00_ACLK] [get_bd_pins rst_ps7_0_200M_1/slowest_sync_clk] [get_bd_pins axi_interconnect_0/ACLK] [get_bd_pins axi_interconnect_0/M00_ACLK]
   connect_bd_net -net M00_ARESETN_1 [get_bd_pins rst_ps7_0_200M_1/peripheral_aresetn] [get_bd_pins axi_interconnect_0/ARESETN] [get_bd_pins axi_interconnect_0/M00_ARESETN]
-  connect_bd_net -net aud_mclk_1 [get_bd_pins aud_mclk] [get_bd_pins audio_formatter_0/aud_mclk] [get_bd_pins i2s_transmitter_0/aud_mclk] [get_bd_pins proc_sys_reset_1/slowest_sync_clk]
-  connect_bd_net -net aud_mrst_1 [get_bd_pins proc_sys_reset_1/peripheral_reset] [get_bd_pins audio_formatter_0/aud_mreset] [get_bd_pins i2s_transmitter_0/aud_mrst]
+  connect_bd_net -net aud_mclk_1 [get_bd_pins aud_mclk] [get_bd_pins i2s_transmitter_0/aud_mclk] [get_bd_pins proc_sys_reset_1/slowest_sync_clk] [get_bd_pins audio_formatter_0/aud_mclk]
+  connect_bd_net -net aud_mrst_1 [get_bd_pins proc_sys_reset_1/peripheral_reset] [get_bd_pins i2s_transmitter_0/aud_mrst] [get_bd_pins audio_formatter_0/aud_mreset]
   connect_bd_net -net audio_irq_1 [get_bd_pins audio_formatter_0/irq_mm2s] [get_bd_pins video/audio_irq]
   connect_bd_net -net ext_reset_in_1 [get_bd_pins ext_reset_in] [get_bd_pins video/ext_reset_in] [get_bd_pins proc_sys_reset_1/ext_reset_in] [get_bd_pins rst_ps7_0_200M_1/ext_reset_in]
   connect_bd_net -net hdmi_intn_1 [get_bd_pins hdmi_intn] [get_bd_pins video/hdmi_intn]
   connect_bd_net -net i2s_transmitter_0_lrclk_out [get_bd_pins i2s_transmitter_0/lrclk_out] [get_bd_pins I2S_FSYNC_OUT]
   connect_bd_net -net i2s_transmitter_0_sclk_out [get_bd_pins i2s_transmitter_0/sclk_out] [get_bd_pins I2S_SCLK]
   connect_bd_net -net i2s_transmitter_0_sdata_0_out [get_bd_pins i2s_transmitter_0/sdata_0_out] [get_bd_pins I2SO_D0]
-  connect_bd_net -net s_axi_ctrl_aclk_1 [get_bd_pins s_axi_ctrl_aclk] [get_bd_pins video/s_axi_aclk] [get_bd_pins audio_formatter_0/s_axi_lite_aclk] [get_bd_pins i2s_transmitter_0/s_axi_ctrl_aclk]
-  connect_bd_net -net s_axi_ctrl_aresetn_1 [get_bd_pins s_axi_ctrl_aresetn] [get_bd_pins video/s_axi_aresetn] [get_bd_pins audio_formatter_0/s_axi_lite_aresetn] [get_bd_pins i2s_transmitter_0/s_axi_ctrl_aresetn]
-  connect_bd_net -net s_axis_aud_aclk_1 [get_bd_pins s_axis_aud_aclk] [get_bd_pins video/s_axis_aclk] [get_bd_pins audio_formatter_0/m_axis_mm2s_aclk] [get_bd_pins axi_interconnect_0/S00_ACLK] [get_bd_pins axi_register_slice_0/aclk] [get_bd_pins axis_register_slice_0/aclk] [get_bd_pins i2s_transmitter_0/s_axis_aud_aclk]
+  connect_bd_net -net s_axi_ctrl_aclk_1 [get_bd_pins s_axi_ctrl_aclk] [get_bd_pins video/s_axi_aclk] [get_bd_pins i2s_transmitter_0/s_axi_ctrl_aclk] [get_bd_pins audio_formatter_0/s_axi_lite_aclk]
+  connect_bd_net -net s_axi_ctrl_aresetn_1 [get_bd_pins s_axi_ctrl_aresetn] [get_bd_pins video/s_axi_aresetn] [get_bd_pins i2s_transmitter_0/s_axi_ctrl_aresetn] [get_bd_pins audio_formatter_0/s_axi_lite_aresetn]
+  connect_bd_net -net s_axis_aud_aclk_1 [get_bd_pins s_axis_aud_aclk] [get_bd_pins video/s_axis_aclk] [get_bd_pins i2s_transmitter_0/s_axis_aud_aclk] [get_bd_pins audio_formatter_0/m_axis_mm2s_aclk] [get_bd_pins axi_interconnect_0/S00_ACLK] [get_bd_pins axi_register_slice_0/aclk] [get_bd_pins axis_register_slice_0/aclk] [get_bd_pins axi_register_slice_1/aclk]
   connect_bd_net -net vid_clk_1 [get_bd_pins vid_clk] [get_bd_pins video/vid_clk]
-  connect_bd_net -net video_aresetn [get_bd_pins video/aresetn] [get_bd_pins axi_register_slice_0/aresetn]
+  connect_bd_net -net video_aresetn [get_bd_pins video/aresetn] [get_bd_pins axi_register_slice_0/aresetn] [get_bd_pins axi_register_slice_1/aresetn]
   connect_bd_net -net video_control_vblank [get_bd_pins video/control_vblank] [get_bd_pins control_vblank]
   connect_bd_net -net video_dout [get_bd_pins video/dout] [get_bd_pins dout]
   connect_bd_net -net video_hdmi_clk [get_bd_pins video/hdmi_clk] [get_bd_pins hdmi_clk]
@@ -883,7 +938,7 @@ proc create_hier_cell_audio_video_engine { parentCell nameHier } {
   connect_bd_net -net video_hdmi_de [get_bd_pins video/hdmi_de] [get_bd_pins hdmi_de]
   connect_bd_net -net video_hdmi_hs [get_bd_pins video/hdmi_hs] [get_bd_pins hdmi_hs]
   connect_bd_net -net video_hdmi_vs [get_bd_pins video/hdmi_vs] [get_bd_pins hdmi_vs]
-  connect_bd_net -net video_peripheral_aresetn [get_bd_pins video/peripheral_aresetn] [get_bd_pins audio_formatter_0/m_axis_mm2s_aresetn] [get_bd_pins axi_interconnect_0/S00_ARESETN] [get_bd_pins axis_register_slice_0/aresetn] [get_bd_pins i2s_transmitter_0/s_axis_aud_aresetn]
+  connect_bd_net -net video_peripheral_aresetn [get_bd_pins video/peripheral_aresetn] [get_bd_pins i2s_transmitter_0/s_axis_aud_aresetn] [get_bd_pins audio_formatter_0/m_axis_mm2s_aresetn] [get_bd_pins axi_interconnect_0/S00_ARESETN] [get_bd_pins axis_register_slice_0/aresetn]
 
   # Restore current instance
   current_bd_instance $oldCurInst
@@ -1408,6 +1463,10 @@ proc create_hier_cell_processing_av_system { parentCell nameHier } {
     CONFIG.PCW_S_AXI_HP0_ID_WIDTH {6} \
     CONFIG.PCW_S_AXI_HP1_DATA_WIDTH {32} \
     CONFIG.PCW_S_AXI_HP1_ID_WIDTH {6} \
+    CONFIG.PCW_S_AXI_HP2_DATA_WIDTH {32} \
+    CONFIG.PCW_S_AXI_HP2_ID_WIDTH {6} \
+    CONFIG.PCW_S_AXI_HP3_DATA_WIDTH {64} \
+    CONFIG.PCW_S_AXI_HP3_ID_WIDTH {6} \
     CONFIG.PCW_TPIU_PERIPHERAL_CLKSRC {External} \
     CONFIG.PCW_TRACE_INTERNAL_WIDTH {2} \
     CONFIG.PCW_TRACE_PERIPHERAL_ENABLE {0} \
@@ -1533,8 +1592,8 @@ proc create_hier_cell_processing_av_system { parentCell nameHier } {
     CONFIG.PCW_USE_S_AXI_GP1 {0} \
     CONFIG.PCW_USE_S_AXI_HP0 {1} \
     CONFIG.PCW_USE_S_AXI_HP1 {1} \
-    CONFIG.PCW_USE_S_AXI_HP2 {0} \
-    CONFIG.PCW_USE_S_AXI_HP3 {0} \
+    CONFIG.PCW_USE_S_AXI_HP2 {1} \
+    CONFIG.PCW_USE_S_AXI_HP3 {1} \
     CONFIG.PCW_USE_TRACE {0} \
     CONFIG.PCW_VALUE_SILVERSION {3} \
     CONFIG.PCW_WDT_PERIPHERAL_CLKSRC {CPU_1X} \
@@ -1570,22 +1629,88 @@ proc create_hier_cell_processing_av_system { parentCell nameHier } {
   # Create instance: xlconcat_0, and set properties
   set xlconcat_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:2.1 xlconcat_0 ]
 
+  # Create instance: RasterIX_0, and set properties
+  set block_name RasterIX_EF
+  set block_cell_name RasterIX_0
+  if { [catch {set RasterIX_0 [create_bd_cell -type module -reference $block_name $block_cell_name] } errmsg] } {
+     catch {common::send_gid_msg -ssname BD::TCL -id 2095 -severity "ERROR" "Unable to add referenced block <$block_name>. Please add the files for ${block_name}'s definition into the project."}
+     return 1
+   } elseif { $RasterIX_0 eq "" } {
+     catch {common::send_gid_msg -ssname BD::TCL -id 2096 -severity "ERROR" "Unable to referenced block <$block_name>. Please add the files for ${block_name}'s definition into the project."}
+     return 1
+   }
+    set_property -dict [list \
+    CONFIG.ADDR_WIDTH {32} \
+    CONFIG.DATA_WIDTH {64} \
+    CONFIG.ENABLE_DEPTH_BUFFER {1} \
+    CONFIG.ENABLE_FOG {1} \
+    CONFIG.ENABLE_MEMORY_COALESCING {1} \
+    CONFIG.ENABLE_MIPMAPPING {1} \
+    CONFIG.ENABLE_STENCIL_BUFFER {1} \
+    CONFIG.ENABLE_TEXTURE_FILTERING {1} \
+    CONFIG.ID_WIDTH {6} \
+    CONFIG.MAX_TEXTURE_SIZE {256} \
+    CONFIG.RASTERIZER_ENABLE_FLOAT_INTERPOLATION {0} \
+    CONFIG.RASTERIZER_FIXPOINT_PRECISION {18} \
+    CONFIG.RASTERIZER_FLOAT_PRECISION {24} \
+    CONFIG.STRB_WIDTH {8} \
+    CONFIG.SUB_PIXEL_CALC_PRECISION {8} \
+    CONFIG.TEXTURE_PAGE_SIZE {2048} \
+    CONFIG.TMU_COUNT {1} \
+  ] $RasterIX_0
+
+
+  # Create instance: rix_hp3_interconnect, and set properties
+  set rix_hp3_interconnect [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 rix_hp3_interconnect ]
+  set_property -dict [list \
+    CONFIG.ENABLE_ADVANCED_OPTIONS {1} \
+    CONFIG.M00_HAS_REGSLICE {3} \
+    CONFIG.NUM_MI {1} \
+    CONFIG.S00_HAS_REGSLICE {4} \
+  ] $rix_hp3_interconnect
+
+
+  # Create instance: rix_cmd_fifo, and set properties
+  set rix_cmd_fifo [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_fifo_mm_s:4.3 rix_cmd_fifo ]
+  set_property -dict [list \
+    CONFIG.C_DATA_INTERFACE_TYPE {0} \
+    CONFIG.C_TX_FIFO_DEPTH {512} \
+    CONFIG.C_USE_RX_DATA {0} \
+    CONFIG.C_USE_TX_CTRL {0} \
+    CONFIG.C_USE_TX_DATA {1} \
+  ] $rix_cmd_fifo
+
+
+  # Create instance: rix_tie1, and set properties
+  set rix_tie1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 rix_tie1 ]
+  set_property -dict [list \
+    CONFIG.CONST_VAL {1} \
+    CONFIG.CONST_WIDTH {1} \
+  ] $rix_tie1
+
+
   # Create interface connections
   connect_bd_intf_net -intf_net Conn1 [get_bd_intf_pins FIXED_IO] [get_bd_intf_pins processing_system7_0/FIXED_IO]
   connect_bd_intf_net -intf_net Conn2 [get_bd_intf_pins IIC_0] [get_bd_intf_pins processing_system7_0/IIC_0]
   connect_bd_intf_net -intf_net Conn3 [get_bd_intf_pins DDR] [get_bd_intf_pins processing_system7_0/DDR]
+  connect_bd_intf_net -intf_net RasterIX_0_m_axi [get_bd_intf_pins RasterIX_0/m_axi] [get_bd_intf_pins rix_hp3_interconnect/S00_AXI]
   connect_bd_intf_net -intf_net S_AXI_1 [get_bd_intf_pins audio_video_engine/S_AXI] [get_bd_intf_pins interconnect_matrix/M03_AXI]
   connect_bd_intf_net -intf_net S_AXI_2 [get_bd_intf_pins S_AXI] [get_bd_intf_pins axi_register_slice_1/S_AXI]
   connect_bd_intf_net -intf_net S_AXI_LITE_1 [get_bd_intf_pins audio_video_engine/S_AXI_LITE] [get_bd_intf_pins interconnect_matrix/M04_AXI]
   connect_bd_intf_net -intf_net audio_video_engine_M00_AXI [get_bd_intf_pins processing_system7_0/S_AXI_HP1] [get_bd_intf_pins audio_video_engine/M00_AXI]
   connect_bd_intf_net -intf_net audio_video_engine_M_AXI [get_bd_intf_pins processing_system7_0/S_AXI_HP0] [get_bd_intf_pins audio_video_engine/M_AXI]
+  connect_bd_intf_net -intf_net audio_video_engine_M_AXI_1 [get_bd_intf_pins audio_video_engine/M_AXI_1] [get_bd_intf_pins processing_system7_0/S_AXI_HP2]
   connect_bd_intf_net -intf_net axi_dwidth_converter_0_M_AXI [get_bd_intf_pins axi_dwidth_converter_0/M_AXI] [get_bd_intf_pins axi_register_slice_0/S_AXI]
   connect_bd_intf_net -intf_net axi_protocol_convert_0_M_AXI [get_bd_intf_pins M_AXI1] [get_bd_intf_pins axi_protocol_convert_0/M_AXI]
   connect_bd_intf_net -intf_net axi_register_slice_0_M_AXI [get_bd_intf_pins axi_register_slice_0/M_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_ACP]
   connect_bd_intf_net -intf_net axi_register_slice_1_M_AXI [get_bd_intf_pins axi_register_slice_1/M_AXI] [get_bd_intf_pins axi_dwidth_converter_0/S_AXI]
   connect_bd_intf_net -intf_net interconnect_matrix_M01_AXI [get_bd_intf_pins M_AXI] [get_bd_intf_pins interconnect_matrix/M01_AXI]
+  connect_bd_intf_net -intf_net interconnect_matrix_M02_AXI [get_bd_intf_pins interconnect_matrix/M02_AXI] [get_bd_intf_pins rix_cmd_fifo/S_AXI]
+  connect_bd_intf_net -intf_net interconnect_matrix_M08_AXI [get_bd_intf_pins interconnect_matrix/M08_AXI] [get_bd_intf_pins audio_video_engine/S_AXI_LITE_overlay]
   connect_bd_intf_net -intf_net processing_system7_0_M_AXI_GP0 [get_bd_intf_pins processing_system7_0/M_AXI_GP0] [get_bd_intf_pins interconnect_matrix/S00_AXI]
   connect_bd_intf_net -intf_net processing_system7_0_M_AXI_GP1 [get_bd_intf_pins processing_system7_0/M_AXI_GP1] [get_bd_intf_pins axi_protocol_convert_0/S_AXI]
+  connect_bd_intf_net -intf_net rix_cmd_fifo_AXI_STR_TXD [get_bd_intf_pins rix_cmd_fifo/AXI_STR_TXD] [get_bd_intf_pins RasterIX_0/s_cmd_axis]
+  connect_bd_intf_net -intf_net rix_hp3_interconnect_M00_AXI [get_bd_intf_pins rix_hp3_interconnect/M00_AXI] [get_bd_intf_pins processing_system7_0/S_AXI_HP3]
   connect_bd_intf_net -intf_net s_axi_ctrl_1 [get_bd_intf_pins audio_video_engine/s_axi_ctrl] [get_bd_intf_pins interconnect_matrix/M06_AXI]
   connect_bd_intf_net -intf_net s_axi_lite1_1 [get_bd_intf_pins audio_video_engine/s_axi_lite1] [get_bd_intf_pins interconnect_matrix/M07_AXI]
   connect_bd_intf_net -intf_net s_axi_lite1_2 [get_bd_intf_pins clock_generation/s_axi_lite1] [get_bd_intf_pins interconnect_matrix/M00_AXI]
@@ -1605,7 +1730,7 @@ proc create_hier_cell_processing_av_system { parentCell nameHier } {
   connect_bd_net -net audio_video_engine_hdmi_de [get_bd_pins audio_video_engine/hdmi_de] [get_bd_pins hdmi_de]
   connect_bd_net -net audio_video_engine_hdmi_hs [get_bd_pins audio_video_engine/hdmi_hs] [get_bd_pins hdmi_hs]
   connect_bd_net -net audio_video_engine_hdmi_vs [get_bd_pins audio_video_engine/hdmi_vs] [get_bd_pins hdmi_vs]
-  connect_bd_net -net clock_generation_AXI_clk [get_bd_pins clock_generation/AXI_clk] [get_bd_pins AXI1_clk] [get_bd_pins axi_dwidth_converter_0/s_axi_aclk] [get_bd_pins axi_protocol_convert_0/aclk] [get_bd_pins axi_register_slice_0/aclk] [get_bd_pins axi_register_slice_1/aclk] [get_bd_pins proc_sys_reset_0/slowest_sync_clk] [get_bd_pins processing_system7_0/M_AXI_GP1_ACLK] [get_bd_pins processing_system7_0/S_AXI_ACP_ACLK]
+  connect_bd_net -net clock_generation_AXI_clk [get_bd_pins clock_generation/AXI_clk] [get_bd_pins AXI1_clk] [get_bd_pins proc_sys_reset_0/slowest_sync_clk] [get_bd_pins processing_system7_0/M_AXI_GP1_ACLK] [get_bd_pins processing_system7_0/S_AXI_ACP_ACLK] [get_bd_pins axi_dwidth_converter_0/s_axi_aclk] [get_bd_pins axi_protocol_convert_0/aclk] [get_bd_pins axi_register_slice_0/aclk] [get_bd_pins axi_register_slice_1/aclk]
   connect_bd_net -net clock_generation_BCLK_clk [get_bd_pins clock_generation/BCLK_clk] [get_bd_pins BCLK_clk]
   connect_bd_net -net clock_generation_PCLK_clk [get_bd_pins clock_generation/PCLK_clk] [get_bd_pins PCLK_clk]
   connect_bd_net -net clock_generation_PCLK_reg [get_bd_pins clock_generation/PCLK_reg] [get_bd_pins PCLK_reg]
@@ -1616,14 +1741,15 @@ proc create_hier_cell_processing_av_system { parentCell nameHier } {
   connect_bd_net -net enable_clk_output_1 [get_bd_pins enable_clk_output] [get_bd_pins clock_generation/enable_clk_output]
   connect_bd_net -net hdmi_intn_1 [get_bd_pins hdmi_intn] [get_bd_pins audio_video_engine/hdmi_intn]
   connect_bd_net -net interconnect_matrix_interconnect_aresetn [get_bd_pins interconnect_matrix/interconnect_aresetn] [get_bd_pins aresetn]
-  connect_bd_net -net interconnect_matrix_peripheral_aresetn1 [get_bd_pins interconnect_matrix/peripheral_aresetn] [get_bd_pins audio_video_engine/s_axi_ctrl_aresetn] [get_bd_pins clock_generation/s_axi_aresetn]
+  connect_bd_net -net interconnect_matrix_peripheral_aresetn1 [get_bd_pins interconnect_matrix/peripheral_aresetn] [get_bd_pins audio_video_engine/s_axi_ctrl_aresetn] [get_bd_pins clock_generation/s_axi_aresetn] [get_bd_pins RasterIX_0/resetn] [get_bd_pins rix_cmd_fifo/s_axi_aresetn] [get_bd_pins rix_hp3_interconnect/ARESETN] [get_bd_pins rix_hp3_interconnect/S00_ARESETN] [get_bd_pins rix_hp3_interconnect/M00_ARESETN]
   connect_bd_net -net proc_sys_reset_0_peripheral_aresetn [get_bd_pins proc_sys_reset_0/peripheral_aresetn] [get_bd_pins aresetn1] [get_bd_pins axi_dwidth_converter_0/s_axi_aresetn] [get_bd_pins axi_protocol_convert_0/aresetn] [get_bd_pins axi_register_slice_0/aresetn] [get_bd_pins axi_register_slice_1/aresetn]
   connect_bd_net -net proc_sys_reset_0_peripheral_reset [get_bd_pins proc_sys_reset_0/peripheral_reset] [get_bd_pins peripheral_reset]
   connect_bd_net -net processing_system7_0_FCLK_CLK0 [get_bd_pins processing_system7_0/FCLK_CLK0] [get_bd_pins audio_video_engine/M00_ACLK] [get_bd_pins clock_generation/clk_in1] [get_bd_pins processing_system7_0/S_AXI_HP1_ACLK]
-  connect_bd_net -net processing_system7_0_FCLK_CLK1 [get_bd_pins processing_system7_0/FCLK_CLK1] [get_bd_pins audio_video_engine/s_axi_ctrl_aclk] [get_bd_pins clock_generation/s_axi_aclk] [get_bd_pins AXI_clk] [get_bd_pins interconnect_matrix/S00_ACLK] [get_bd_pins processing_system7_0/M_AXI_GP0_ACLK]
-  connect_bd_net -net processing_system7_0_FCLK_CLK2 [get_bd_pins processing_system7_0/FCLK_CLK2] [get_bd_pins audio_video_engine/s_axis_aud_aclk] [get_bd_pins processing_system7_0/S_AXI_HP0_ACLK]
+  connect_bd_net -net processing_system7_0_FCLK_CLK1 [get_bd_pins processing_system7_0/FCLK_CLK1] [get_bd_pins audio_video_engine/s_axi_ctrl_aclk] [get_bd_pins clock_generation/s_axi_aclk] [get_bd_pins AXI_clk] [get_bd_pins interconnect_matrix/S00_ACLK] [get_bd_pins processing_system7_0/M_AXI_GP0_ACLK] [get_bd_pins RasterIX_0/aclk] [get_bd_pins rix_cmd_fifo/s_axi_aclk] [get_bd_pins rix_hp3_interconnect/ACLK] [get_bd_pins rix_hp3_interconnect/S00_ACLK] [get_bd_pins rix_hp3_interconnect/M00_ACLK] [get_bd_pins processing_system7_0/S_AXI_HP3_ACLK]
+  connect_bd_net -net processing_system7_0_FCLK_CLK2 [get_bd_pins processing_system7_0/FCLK_CLK2] [get_bd_pins audio_video_engine/s_axis_aud_aclk] [get_bd_pins processing_system7_0/S_AXI_HP0_ACLK] [get_bd_pins processing_system7_0/S_AXI_HP2_ACLK]
   connect_bd_net -net processing_system7_0_FCLK_RESET0_N [get_bd_pins processing_system7_0/FCLK_RESET0_N] [get_bd_pins audio_video_engine/ext_reset_in] [get_bd_pins interconnect_matrix/ext_reset_in] [get_bd_pins proc_sys_reset_0/ext_reset_in]
   connect_bd_net -net processing_system7_0_IRQ_P2F_USB0 [get_bd_pins processing_system7_0/IRQ_P2F_USB0] [get_bd_pins xlconcat_0/In1]
+  connect_bd_net -net rix_tie1_dout [get_bd_pins rix_tie1/dout] [get_bd_pins RasterIX_0/m_cmd_resp_axis_tready] [get_bd_pins RasterIX_0/fb_swapped]
   connect_bd_net -net vid_clk_1 [get_bd_pins clock_generation/clk_out1] [get_bd_pins audio_video_engine/vid_clk]
   connect_bd_net -net xlconcat_0_dout [get_bd_pins xlconcat_0/dout] [get_bd_pins processing_system7_0/IRQ_F2P]
 
@@ -1772,15 +1898,19 @@ proc create_root_design { parentCell } {
   assign_bd_address -offset 0x80000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces z3660_0/m00_axi] [get_bd_addr_segs processing_av_system/processing_system7_0/S_AXI_ACP/ACP_M_AXI_GP1] -force
   assign_bd_address -offset 0x7FC00000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/audio_video_engine/audio_formatter_0/s_axi_lite/reg0] -force
   assign_bd_address -offset 0x7FC80000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/audio_video_engine/video/axi_vdma_0/S_AXI_LITE/Reg] -force
+  assign_bd_address -offset 0x7FC90000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/audio_video_engine/video/axi_vdma_1/S_AXI_LITE/Reg] -force
   assign_bd_address -offset 0x7FC30000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/clock_generation/clk_wiz_0/s_axi_lite/Reg] -force
   assign_bd_address -offset 0x7FC50000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/clock_generation/clk_wiz_2/s_axi_lite/Reg] -force
   assign_bd_address -offset 0x7FC10000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/audio_video_engine/i2s_transmitter_0/s_axi_ctrl/Reg] -force
+  assign_bd_address -offset 0x7FC40000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/rix_cmd_fifo/S_AXI/Mem0] -force
   assign_bd_address -offset 0x7FC20000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/audio_video_engine/video/video_formatter_0/S_AXI/reg0] -force
   assign_bd_address -offset 0x7FC60000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs processing_av_system/interconnect_matrix/xadc_wiz_0/s_axi_lite/Reg] -force
   assign_bd_address -offset 0x7FC70000 -range 0x00010000 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs z3660_0/S01_AXI/reg0] -force
   assign_bd_address -offset 0x80000000 -range 0x20000000 -with_name SEG_z3660_0_reg01 -target_address_space [get_bd_addr_spaces processing_av_system/processing_system7_0/Data] [get_bd_addr_segs z3660_0/S00_AXI/reg0] -force
+  assign_bd_address -offset 0x1E000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces processing_av_system/RasterIX_0/m_axi] [get_bd_addr_segs processing_av_system/processing_system7_0/S_AXI_HP3/HP3_DDR_LOWOCM] -force
   assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces processing_av_system/audio_video_engine/audio_formatter_0/m_axi_mm2s] [get_bd_addr_segs processing_av_system/processing_system7_0/S_AXI_HP1/HP1_DDR_LOWOCM] -force
   assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces processing_av_system/audio_video_engine/video/axi_vdma_0/Data_MM2S] [get_bd_addr_segs processing_av_system/processing_system7_0/S_AXI_HP0/HP0_DDR_LOWOCM] -force
+  assign_bd_address -offset 0x00000000 -range 0x40000000 -target_address_space [get_bd_addr_spaces processing_av_system/audio_video_engine/video/axi_vdma_1/Data_MM2S] [get_bd_addr_segs processing_av_system/processing_system7_0/S_AXI_HP2/HP2_DDR_LOWOCM] -force
 
 
   # Restore current instance

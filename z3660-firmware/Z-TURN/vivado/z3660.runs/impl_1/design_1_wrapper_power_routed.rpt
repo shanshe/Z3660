@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2023 Advanced Micro Devices, Inc. All Rights Reserved.
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version     : Vivado v.2023.2 (win64) Build 4029153 Fri Oct 13 20:14:34 MDT 2023
-| Date             : Wed May  6 09:37:44 2026
+| Date             : Fri Oct 30 22:29:24 2026
 | Host             : CoreBox-X running 64-bit major release  (build 9200)
 | Command          : report_power -file design_1_wrapper_power_routed.rpt -pb design_1_wrapper_power_summary_routed.pb -rpx design_1_wrapper_power_routed.rpx
 | Design           : design_1_wrapper
@@ -30,14 +30,14 @@ Table of Contents
 ----------
 
 +--------------------------+--------------+
-| Total On-Chip Power (W)  | 2.889        |
+| Total On-Chip Power (W)  | 3.396        |
 | Design Power Budget (W)  | Unspecified* |
 | Power Budget Margin (W)  | NA           |
-| Dynamic (W)              | 2.704        |
-| Device Static (W)        | 0.185        |
+| Dynamic (W)              | 3.182        |
+| Device Static (W)        | 0.214        |
 | Effective TJA (C/W)      | 11.5         |
-| Max Ambient (C)          | 66.7         |
-| Junction Temperature (C) | 58.3         |
+| Max Ambient (C)          | 60.8         |
+| Junction Temperature (C) | 64.2         |
 | Confidence Level         | Low          |
 | Setting File             | ---          |
 | Simulation Activity File | ---          |
@@ -52,24 +52,24 @@ Table of Contents
 +--------------------------+-----------+----------+-----------+-----------------+
 | On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
 +--------------------------+-----------+----------+-----------+-----------------+
-| Clocks                   |     0.095 |       21 |       --- |             --- |
-| Slice Logic              |     0.151 |    48892 |       --- |             --- |
-|   LUT as Logic           |     0.133 |    21488 |     53200 |           40.39 |
-|   CARRY4                 |     0.016 |     2929 |     13300 |           22.02 |
-|   Register               |     0.001 |    15410 |    106400 |           14.48 |
-|   F7/F8 Muxes            |    <0.001 |      628 |     53200 |            1.18 |
-|   LUT as Distributed RAM |    <0.001 |       66 |     17400 |            0.38 |
-|   LUT as Shift Register  |    <0.001 |      329 |     17400 |            1.89 |
-|   Others                 |     0.000 |     1148 |       --- |             --- |
-| Signals                  |     0.140 |    39237 |       --- |             --- |
-| Block RAM                |     0.015 |       11 |       140 |            7.86 |
+| Clocks                   |     0.136 |       21 |       --- |             --- |
+| Slice Logic              |     0.249 |    85285 |       --- |             --- |
+|   LUT as Logic           |     0.213 |    35147 |     53200 |           66.07 |
+|   CARRY4                 |     0.025 |     4372 |     13300 |           32.87 |
+|   Register               |     0.006 |    31205 |    106400 |           29.33 |
+|   LUT as Shift Register  |     0.005 |      779 |     17400 |            4.48 |
+|   LUT as Distributed RAM |    <0.001 |      466 |     17400 |            2.68 |
+|   F7/F8 Muxes            |    <0.001 |      603 |     53200 |            1.13 |
+|   Others                 |     0.000 |     1769 |       --- |             --- |
+| Signals                  |     0.266 |    67861 |       --- |             --- |
+| Block RAM                |     0.217 |     63.5 |       140 |           45.36 |
 | MMCM                     |     0.420 |        3 |         4 |           75.00 |
-| DSPs                     |     0.024 |       38 |       220 |           17.27 |
-| I/O                      |     0.162 |      105 |       125 |           84.00 |
+| DSPs                     |     0.046 |       59 |       220 |           26.82 |
+| I/O                      |     0.144 |      105 |       125 |           84.00 |
 | XADC                     |     0.002 |        1 |       --- |             --- |
-| PS7                      |     1.695 |        1 |       --- |             --- |
-| Static Power             |     0.185 |          |           |                 |
-| Total                    |     2.889 |          |           |                 |
+| PS7                      |     1.701 |        1 |       --- |             --- |
+| Static Power             |     0.214 |          |           |                 |
+| Total                    |     3.396 |          |           |                 |
 +--------------------------+-----------+----------+-----------+-----------------+
 
 
@@ -79,20 +79,20 @@ Table of Contents
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
 | Source    | Voltage (V) | Total (A) | Dynamic (A) | Static (A) | Powerup (A) | Budget (A)  | Margin (A) |
 +-----------+-------------+-----------+-------------+------------+-------------+-------------+------------+
-| Vccint    |       1.000 |     0.454 |       0.427 |      0.026 |       NA    | Unspecified | NA         |
-| Vccaux    |       1.800 |     0.258 |       0.237 |      0.021 |       NA    | Unspecified | NA         |
-| Vcco33    |       3.300 |     0.047 |       0.046 |      0.001 |       NA    | Unspecified | NA         |
+| Vccint    |       1.000 |     0.936 |       0.900 |      0.036 |       NA    | Unspecified | NA         |
+| Vccaux    |       1.800 |     0.260 |       0.237 |      0.023 |       NA    | Unspecified | NA         |
+| Vcco33    |       3.300 |     0.042 |       0.041 |      0.001 |       NA    | Unspecified | NA         |
 | Vcco25    |       2.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco18    |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco15    |       1.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco135   |       1.350 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vcco12    |       1.200 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | Vccaux_io |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
-| Vccbram   |       1.000 |     0.003 |       0.001 |      0.002 |       NA    | Unspecified | NA         |
+| Vccbram   |       1.000 |     0.024 |       0.017 |      0.007 |       NA    | Unspecified | NA         |
 | MGTAVcc   |       1.000 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | MGTAVtt   |       1.200 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
 | MGTVccaux |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
-| Vccpint   |       1.000 |     0.931 |       0.883 |      0.048 |       NA    | Unspecified | NA         |
+| Vccpint   |       1.000 |     0.947 |       0.889 |      0.059 |       NA    | Unspecified | NA         |
 | Vccpaux   |       1.800 |     0.061 |       0.051 |      0.010 |       NA    | Unspecified | NA         |
 | Vccpll    |       1.800 |     0.020 |       0.017 |      0.003 |       NA    | Unspecified | NA         |
 | Vcco_ddr  |       1.500 |     0.459 |       0.457 |      0.002 |       NA    | Unspecified | NA         |
@@ -169,21 +169,25 @@ Table of Contents
 +------------------------------+-----------+
 | Name                         | Power (W) |
 +------------------------------+-----------+
-| design_1_wrapper             |     2.704 |
+| design_1_wrapper             |     3.182 |
 |   IIC_0_scl_iobuf            |     0.002 |
 |   IIC_0_sda_iobuf            |     0.002 |
-|   design_1_i                 |     2.640 |
-|     processing_av_system     |     2.529 |
-|       audio_video_engine     |     0.083 |
-|       axi_dwidth_converter_0 |     0.008 |
-|       axi_protocol_convert_0 |     0.008 |
-|       axi_register_slice_0   |     0.005 |
+|   design_1_i                 |     3.120 |
+|     processing_av_system     |     3.026 |
+|       RasterIX_0             |     0.489 |
+|       audio_video_engine     |     0.086 |
+|       axi_dwidth_converter_0 |     0.006 |
+|       axi_protocol_convert_0 |     0.007 |
+|       axi_register_slice_0   |     0.003 |
 |       axi_register_slice_1   |     0.003 |
-|       clock_generation       |     0.713 |
-|       interconnect_matrix    |     0.011 |
-|       processing_system7_0   |     1.698 |
-|     z3660_0                  |     0.111 |
-|       inst                   |     0.111 |
+|       clock_generation       |     0.707 |
+|       interconnect_matrix    |     0.009 |
+|       processing_system7_0   |     1.706 |
+|       rix_cmd_dma            |     0.003 |
+|       rix_cmd_fifo           |     0.003 |
+|       rix_hp3_interconnect   |     0.002 |
+|     z3660_0                  |     0.095 |
+|       inst                   |     0.095 |
 +------------------------------+-----------+
 
 

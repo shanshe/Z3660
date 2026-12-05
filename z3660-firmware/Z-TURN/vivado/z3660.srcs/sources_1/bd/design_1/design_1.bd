@@ -74,7 +74,9 @@
             "m05_couplers": {},
             "m06_couplers": {},
             "m07_couplers": {},
-            "m08_couplers": {}
+            "m08_couplers": {},
+            "m09_couplers": {},
+            "m10_couplers": {}
           },
           "xadc_wiz_0": ""
         },
@@ -83,7 +85,18 @@
         "axi_protocol_convert_0": "",
         "axi_register_slice_0": "",
         "axi_register_slice_1": "",
-        "xlconcat_0": ""
+        "xlconcat_0": "",
+        "RasterIX_0": "",
+        "rix_hp3_interconnect": {
+          "s00_couplers": {
+            "auto_pc": ""
+          }
+        },
+        "rix_te1": "",
+        "rix_cmd_fifo": "",
+        "rix_cmd_dma": "",
+        "rix_cmd_dma_pc": "",
+        "rix_cmd_axis_fix": ""
       },
       "z3660_0": ""
     },
@@ -1974,6 +1987,9 @@
               "PCW_S_AXI_ACP_ID_WIDTH": {
                 "value": "3"
               },
+              "PCW_S_AXI_GP1_ID_WIDTH": {
+                "value": "6"
+              },
               "PCW_S_AXI_HP0_DATA_WIDTH": {
                 "value": "32"
               },
@@ -1994,6 +2010,9 @@
               },
               "PCW_S_AXI_HP3_DATA_WIDTH": {
                 "value": "64"
+              },
+              "PCW_S_AXI_HP3_ID_WIDTH": {
+                "value": "6"
               },
               "PCW_TPIU_PERIPHERAL_CLKSRC": {
                 "value": "External"
@@ -2362,7 +2381,7 @@
                 "value": "0"
               },
               "PCW_USE_S_AXI_GP1": {
-                "value": "0"
+                "value": "1"
               },
               "PCW_USE_S_AXI_HP0": {
                 "value": "1"
@@ -2374,7 +2393,7 @@
                 "value": "1"
               },
               "PCW_USE_S_AXI_HP3": {
-                "value": "0"
+                "value": "1"
               },
               "PCW_USE_TRACE": {
                 "value": "0"
@@ -2390,6 +2409,9 @@
               },
               "PCW_WDT_PERIPHERAL_ENABLE": {
                 "value": "0"
+              },
+              "preset": {
+                "value": "None"
               }
             },
             "interface_ports": {
@@ -2418,6 +2440,11 @@
                 "mode": "Slave",
                 "memory_map_ref": "S_AXI_ACP"
               },
+              "S_AXI_GP1": {
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                "mode": "Slave",
+                "memory_map_ref": "S_AXI_GP1"
+              },
               "S_AXI_HP0": {
                 "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
                 "mode": "Slave",
@@ -2432,6 +2459,11 @@
                 "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
                 "mode": "Slave",
                 "memory_map_ref": "S_AXI_HP2"
+              },
+              "S_AXI_HP3": {
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                "mode": "Slave",
+                "memory_map_ref": "S_AXI_HP3"
               }
             },
             "addressing": {
@@ -3495,8 +3527,8 @@
                           "s00_regslice": {
                             "vlnv": "xilinx.com:ip:axi_register_slice:2.1",
                             "ip_revision": "29",
-                            "xci_name": "design_1_s00_regslice_193",
-                            "xci_path": "ip\\design_1_s00_regslice_193\\design_1_s00_regslice_193.xci",
+                            "xci_name": "design_1_s00_regslice_277",
+                            "xci_path": "ip\\design_1_s00_regslice_277\\design_1_s00_regslice_277.xci",
                             "inst_hier_path": "processing_av_system/audio_video_engine/video/axi_interconnect_1/s00_couplers/s00_regslice",
                             "interface_ports": {
                               "S_AXI": {
@@ -3810,8 +3842,8 @@
                           "s00_regslice": {
                             "vlnv": "xilinx.com:ip:axi_register_slice:2.1",
                             "ip_revision": "29",
-                            "xci_name": "design_1_s00_regslice_194",
-                            "xci_path": "ip\\design_1_s00_regslice_194\\design_1_s00_regslice_194.xci",
+                            "xci_name": "design_1_s00_regslice_278",
+                            "xci_path": "ip\\design_1_s00_regslice_278\\design_1_s00_regslice_278.xci",
                             "inst_hier_path": "processing_av_system/audio_video_engine/video/axi_interconnect_0/s00_couplers/s00_regslice",
                             "interface_ports": {
                               "S_AXI": {
@@ -4344,8 +4376,8 @@
                       "s00_regslice": {
                         "vlnv": "xilinx.com:ip:axi_register_slice:2.1",
                         "ip_revision": "29",
-                        "xci_name": "design_1_s00_regslice_192",
-                        "xci_path": "ip\\design_1_s00_regslice_192\\design_1_s00_regslice_192.xci",
+                        "xci_name": "design_1_s00_regslice_276",
+                        "xci_path": "ip\\design_1_s00_regslice_276\\design_1_s00_regslice_276.xci",
                         "inst_hier_path": "processing_av_system/audio_video_engine/axi_interconnect_0/s00_couplers/s00_regslice",
                         "interface_ports": {
                           "S_AXI": {
@@ -5561,6 +5593,16 @@
                 "mode": "Master",
                 "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
                 "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+              },
+              "M09_AXI": {
+                "mode": "Master",
+                "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+              },
+              "M10_AXI": {
+                "mode": "Master",
+                "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
               }
             },
             "ports": {
@@ -5617,7 +5659,7 @@
                     "value": "3"
                   },
                   "NUM_MI": {
-                    "value": "9"
+                    "value": "11"
                   },
                   "S00_HAS_REGSLICE": {
                     "value": "4"
@@ -5673,6 +5715,16 @@
                     "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
                   },
                   "M08_AXI": {
+                    "mode": "Master",
+                    "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                    "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                  },
+                  "M09_AXI": {
+                    "mode": "Master",
+                    "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                    "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                  },
+                  "M10_AXI": {
                     "mode": "Master",
                     "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
                     "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
@@ -5851,6 +5903,38 @@
                   "M08_ARESETN": {
                     "type": "rst",
                     "direction": "I"
+                  },
+                  "M09_ACLK": {
+                    "type": "clk",
+                    "direction": "I",
+                    "parameters": {
+                      "ASSOCIATED_BUSIF": {
+                        "value": "M09_AXI"
+                      },
+                      "ASSOCIATED_RESET": {
+                        "value": "M09_ARESETN"
+                      }
+                    }
+                  },
+                  "M09_ARESETN": {
+                    "type": "rst",
+                    "direction": "I"
+                  },
+                  "M10_ACLK": {
+                    "type": "clk",
+                    "direction": "I",
+                    "parameters": {
+                      "ASSOCIATED_BUSIF": {
+                        "value": "M10_AXI"
+                      },
+                      "ASSOCIATED_RESET": {
+                        "value": "M10_ARESETN"
+                      }
+                    }
+                  },
+                  "M10_ARESETN": {
+                    "type": "rst",
+                    "direction": "I"
                   }
                 },
                 "components": {
@@ -5862,7 +5946,7 @@
                     "inst_hier_path": "processing_av_system/interconnect_matrix/axi_interconnect_0/xbar",
                     "parameters": {
                       "NUM_MI": {
-                        "value": "9"
+                        "value": "11"
                       },
                       "NUM_SI": {
                         "value": "1"
@@ -5884,7 +5968,9 @@
                           "M05_AXI",
                           "M06_AXI",
                           "M07_AXI",
-                          "M08_AXI"
+                          "M08_AXI",
+                          "M09_AXI",
+                          "M10_AXI"
                         ]
                       }
                     }
@@ -5940,8 +6026,8 @@
                       "s00_regslice": {
                         "vlnv": "xilinx.com:ip:axi_register_slice:2.1",
                         "ip_revision": "29",
-                        "xci_name": "design_1_s00_regslice_195",
-                        "xci_path": "ip\\design_1_s00_regslice_195\\design_1_s00_regslice_195.xci",
+                        "xci_name": "design_1_s00_regslice_279",
+                        "xci_path": "ip\\design_1_s00_regslice_279\\design_1_s00_regslice_279.xci",
                         "inst_hier_path": "processing_av_system/interconnect_matrix/axi_interconnect_0/s00_couplers/s00_regslice",
                         "interface_ports": {
                           "S_AXI": {
@@ -6518,6 +6604,118 @@
                         ]
                       }
                     }
+                  },
+                  "m09_couplers": {
+                    "interface_ports": {
+                      "M_AXI": {
+                        "mode": "Master",
+                        "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                        "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                      },
+                      "S_AXI": {
+                        "mode": "Slave",
+                        "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                        "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                      }
+                    },
+                    "ports": {
+                      "M_ACLK": {
+                        "type": "clk",
+                        "direction": "I",
+                        "parameters": {
+                          "ASSOCIATED_BUSIF": {
+                            "value": "M_AXI"
+                          },
+                          "ASSOCIATED_RESET": {
+                            "value": "M_ARESETN"
+                          }
+                        }
+                      },
+                      "M_ARESETN": {
+                        "type": "rst",
+                        "direction": "I"
+                      },
+                      "S_ACLK": {
+                        "type": "clk",
+                        "direction": "I",
+                        "parameters": {
+                          "ASSOCIATED_BUSIF": {
+                            "value": "S_AXI"
+                          },
+                          "ASSOCIATED_RESET": {
+                            "value": "S_ARESETN"
+                          }
+                        }
+                      },
+                      "S_ARESETN": {
+                        "type": "rst",
+                        "direction": "I"
+                      }
+                    },
+                    "interface_nets": {
+                      "m09_couplers_to_m09_couplers": {
+                        "interface_ports": [
+                          "S_AXI",
+                          "M_AXI"
+                        ]
+                      }
+                    }
+                  },
+                  "m10_couplers": {
+                    "interface_ports": {
+                      "M_AXI": {
+                        "mode": "Master",
+                        "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                        "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                      },
+                      "S_AXI": {
+                        "mode": "Slave",
+                        "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                        "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                      }
+                    },
+                    "ports": {
+                      "M_ACLK": {
+                        "type": "clk",
+                        "direction": "I",
+                        "parameters": {
+                          "ASSOCIATED_BUSIF": {
+                            "value": "M_AXI"
+                          },
+                          "ASSOCIATED_RESET": {
+                            "value": "M_ARESETN"
+                          }
+                        }
+                      },
+                      "M_ARESETN": {
+                        "type": "rst",
+                        "direction": "I"
+                      },
+                      "S_ACLK": {
+                        "type": "clk",
+                        "direction": "I",
+                        "parameters": {
+                          "ASSOCIATED_BUSIF": {
+                            "value": "S_AXI"
+                          },
+                          "ASSOCIATED_RESET": {
+                            "value": "S_ARESETN"
+                          }
+                        }
+                      },
+                      "S_ARESETN": {
+                        "type": "rst",
+                        "direction": "I"
+                      }
+                    },
+                    "interface_nets": {
+                      "m10_couplers_to_m10_couplers": {
+                        "interface_ports": [
+                          "S_AXI",
+                          "M_AXI"
+                        ]
+                      }
+                    }
                   }
                 },
                 "interface_nets": {
@@ -6581,6 +6779,18 @@
                       "M08_AXI"
                     ]
                   },
+                  "m09_couplers_to_axi_interconnect_0": {
+                    "interface_ports": [
+                      "m09_couplers/M_AXI",
+                      "M09_AXI"
+                    ]
+                  },
+                  "m10_couplers_to_axi_interconnect_0": {
+                    "interface_ports": [
+                      "m10_couplers/M_AXI",
+                      "M10_AXI"
+                    ]
+                  },
                   "s00_couplers_to_xbar": {
                     "interface_ports": [
                       "s00_couplers/M_AXI",
@@ -6639,6 +6849,18 @@
                     "interface_ports": [
                       "xbar/M08_AXI",
                       "m08_couplers/S_AXI"
+                    ]
+                  },
+                  "xbar_to_m09_couplers": {
+                    "interface_ports": [
+                      "xbar/M09_AXI",
+                      "m09_couplers/S_AXI"
+                    ]
+                  },
+                  "xbar_to_m10_couplers": {
+                    "interface_ports": [
+                      "xbar/M10_AXI",
+                      "m10_couplers/S_AXI"
                     ]
                   }
                 },
@@ -6751,6 +6973,30 @@
                       "m08_couplers/M_ARESETN"
                     ]
                   },
+                  "M09_ACLK_1": {
+                    "ports": [
+                      "M09_ACLK",
+                      "m09_couplers/M_ACLK"
+                    ]
+                  },
+                  "M09_ARESETN_1": {
+                    "ports": [
+                      "M09_ARESETN",
+                      "m09_couplers/M_ARESETN"
+                    ]
+                  },
+                  "M10_ACLK_1": {
+                    "ports": [
+                      "M10_ACLK",
+                      "m10_couplers/M_ACLK"
+                    ]
+                  },
+                  "M10_ARESETN_1": {
+                    "ports": [
+                      "M10_ARESETN",
+                      "m10_couplers/M_ARESETN"
+                    ]
+                  },
                   "S00_ACLK_1": {
                     "ports": [
                       "S00_ACLK",
@@ -6776,7 +7022,9 @@
                       "m05_couplers/S_ACLK",
                       "m06_couplers/S_ACLK",
                       "m07_couplers/S_ACLK",
-                      "m08_couplers/S_ACLK"
+                      "m08_couplers/S_ACLK",
+                      "m09_couplers/S_ACLK",
+                      "m10_couplers/S_ACLK"
                     ]
                   },
                   "axi_interconnect_0_ARESETN_net": {
@@ -6792,7 +7040,9 @@
                       "m05_couplers/S_ARESETN",
                       "m06_couplers/S_ARESETN",
                       "m07_couplers/S_ARESETN",
-                      "m08_couplers/S_ARESETN"
+                      "m08_couplers/S_ARESETN",
+                      "m09_couplers/S_ARESETN",
+                      "m10_couplers/S_ARESETN"
                     ]
                   }
                 }
@@ -6886,6 +7136,18 @@
               }
             },
             "interface_nets": {
+              "Conn1": {
+                "interface_ports": [
+                  "axi_interconnect_0/M09_AXI",
+                  "M09_AXI"
+                ]
+              },
+              "Conn2": {
+                "interface_ports": [
+                  "axi_interconnect_0/M10_AXI",
+                  "M10_AXI"
+                ]
+              },
               "Conn3": {
                 "interface_ports": [
                   "S00_AXI",
@@ -6970,7 +7232,9 @@
                   "axi_interconnect_0/M05_ACLK",
                   "axi_interconnect_0/M06_ACLK",
                   "axi_interconnect_0/M07_ACLK",
-                  "axi_interconnect_0/M08_ACLK"
+                  "axi_interconnect_0/M08_ACLK",
+                  "axi_interconnect_0/M09_ACLK",
+                  "axi_interconnect_0/M10_ACLK"
                 ]
               },
               "ext_reset_in_1": {
@@ -6993,7 +7257,9 @@
                   "axi_interconnect_0/M05_ARESETN",
                   "axi_interconnect_0/M06_ARESETN",
                   "axi_interconnect_0/M07_ARESETN",
-                  "axi_interconnect_0/M08_ARESETN"
+                  "axi_interconnect_0/M08_ARESETN",
+                  "axi_interconnect_0/M09_ARESETN",
+                  "axi_interconnect_0/M10_ARESETN"
                 ]
               }
             }
@@ -7080,6 +7346,835 @@
                 "value": "6"
               }
             }
+          },
+          "RasterIX_0": {
+            "vlnv": "xilinx.com:module_ref:RasterIX_EF:1.0",
+            "ip_revision": "1",
+            "xci_name": "design_1_RasterIX_EF_0_0",
+            "xci_path": "ip\\design_1_RasterIX_EF_0_0\\design_1_RasterIX_EF_0_0.xci",
+            "inst_hier_path": "processing_av_system/RasterIX_0",
+            "parameters": {
+              "DATA_WIDTH": {
+                "value": "64"
+              },
+              "ID_WIDTH": {
+                "value": "6"
+              },
+              "RASTERIZER_FIXPOINT_PRECISION": {
+                "value": "18"
+              },
+              "RASTERIZER_FLOAT_PRECISION": {
+                "value": "24"
+              },
+              "STRB_WIDTH": {
+                "value": "8"
+              },
+              "TMU_COUNT": {
+                "value": "1"
+              }
+            },
+            "reference_info": {
+              "ref_type": "hdl",
+              "ref_name": "RasterIX_EF",
+              "boundary_crc": "0x0"
+            },
+            "interface_ports": {
+              "m_cmd_resp_axis": {
+                "mode": "Master",
+                "vlnv_bus_definition": "xilinx.com:interface:axis:1.0",
+                "vlnv": "xilinx.com:interface:axis_rtl:1.0",
+                "parameters": {
+                  "TDATA_NUM_BYTES": {
+                    "value": "4",
+                    "value_src": "constant"
+                  },
+                  "TDEST_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "TID_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "TUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TREADY": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_TSTRB": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TKEEP": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TLAST": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "FREQ_HZ": {
+                    "value": "100000000",
+                    "value_src": "user_prop"
+                  },
+                  "CLK_DOMAIN": {
+                    "value": "design_1_processing_system7_0_0_FCLK_CLK1",
+                    "value_src": "default_prop"
+                  }
+                },
+                "port_maps": {
+                  "TDATA": {
+                    "physical_name": "m_cmd_resp_axis_tdata",
+                    "direction": "O",
+                    "left": "31",
+                    "right": "0"
+                  },
+                  "TLAST": {
+                    "physical_name": "m_cmd_resp_axis_tlast",
+                    "direction": "O"
+                  },
+                  "TVALID": {
+                    "physical_name": "m_cmd_resp_axis_tvalid",
+                    "direction": "O"
+                  },
+                  "TREADY": {
+                    "physical_name": "m_cmd_resp_axis_tready",
+                    "direction": "I"
+                  }
+                }
+              },
+              "s_cmd_axis": {
+                "mode": "Slave",
+                "vlnv_bus_definition": "xilinx.com:interface:axis:1.0",
+                "vlnv": "xilinx.com:interface:axis_rtl:1.0",
+                "parameters": {
+                  "TDATA_NUM_BYTES": {
+                    "value": "4",
+                    "value_src": "constant"
+                  },
+                  "TDEST_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "TID_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "TUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TREADY": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_TSTRB": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TKEEP": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_TLAST": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "FREQ_HZ": {
+                    "value": "100000000",
+                    "value_src": "user_prop"
+                  },
+                  "CLK_DOMAIN": {
+                    "value": "design_1_processing_system7_0_0_FCLK_CLK1",
+                    "value_src": "default_prop"
+                  }
+                },
+                "port_maps": {
+                  "TDATA": {
+                    "physical_name": "s_cmd_axis_tdata",
+                    "direction": "I",
+                    "left": "31",
+                    "right": "0"
+                  },
+                  "TLAST": {
+                    "physical_name": "s_cmd_axis_tlast",
+                    "direction": "I"
+                  },
+                  "TVALID": {
+                    "physical_name": "s_cmd_axis_tvalid",
+                    "direction": "I"
+                  },
+                  "TREADY": {
+                    "physical_name": "s_cmd_axis_tready",
+                    "direction": "O"
+                  }
+                }
+              },
+              "m_axi": {
+                "mode": "Master",
+                "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                "parameters": {
+                  "DATA_WIDTH": {
+                    "value": "64",
+                    "value_src": "auto"
+                  },
+                  "PROTOCOL": {
+                    "value": "AXI4",
+                    "value_src": "constant"
+                  },
+                  "FREQ_HZ": {
+                    "value": "100000000",
+                    "value_src": "user_prop"
+                  },
+                  "ID_WIDTH": {
+                    "value": "6",
+                    "value_src": "auto"
+                  },
+                  "ADDR_WIDTH": {
+                    "value": "32",
+                    "value_src": "auto"
+                  },
+                  "AWUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "ARUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "WUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "RUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "BUSER_WIDTH": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "READ_WRITE_MODE": {
+                    "value": "READ_WRITE",
+                    "value_src": "constant"
+                  },
+                  "HAS_BURST": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_LOCK": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_PROT": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_CACHE": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_QOS": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_REGION": {
+                    "value": "0",
+                    "value_src": "constant"
+                  },
+                  "HAS_WSTRB": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_BRESP": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "HAS_RRESP": {
+                    "value": "1",
+                    "value_src": "constant"
+                  },
+                  "SUPPORTS_NARROW_BURST": {
+                    "value": "1",
+                    "value_src": "auto"
+                  },
+                  "NUM_READ_OUTSTANDING": {
+                    "value": "2",
+                    "value_src": "auto"
+                  },
+                  "NUM_WRITE_OUTSTANDING": {
+                    "value": "2",
+                    "value_src": "auto"
+                  },
+                  "MAX_BURST_LENGTH": {
+                    "value": "256",
+                    "value_src": "auto"
+                  },
+                  "CLK_DOMAIN": {
+                    "value": "design_1_processing_system7_0_0_FCLK_CLK1",
+                    "value_src": "default_prop"
+                  }
+                },
+                "address_space_ref": "m_axi",
+                "base_address": {
+                  "minimum": "0x00000000",
+                  "maximum": "0xFFFFFFFF",
+                  "width": "32"
+                },
+                "port_maps": {
+                  "AWID": {
+                    "physical_name": "m_axi_awid",
+                    "direction": "O",
+                    "left": "5",
+                    "right": "0"
+                  },
+                  "AWADDR": {
+                    "physical_name": "m_axi_awaddr",
+                    "direction": "O",
+                    "left": "31",
+                    "right": "0"
+                  },
+                  "AWLEN": {
+                    "physical_name": "m_axi_awlen",
+                    "direction": "O",
+                    "left": "7",
+                    "right": "0"
+                  },
+                  "AWSIZE": {
+                    "physical_name": "m_axi_awsize",
+                    "direction": "O",
+                    "left": "2",
+                    "right": "0"
+                  },
+                  "AWBURST": {
+                    "physical_name": "m_axi_awburst",
+                    "direction": "O",
+                    "left": "1",
+                    "right": "0"
+                  },
+                  "AWLOCK": {
+                    "physical_name": "m_axi_awlock",
+                    "direction": "O"
+                  },
+                  "AWCACHE": {
+                    "physical_name": "m_axi_awcache",
+                    "direction": "O",
+                    "left": "3",
+                    "right": "0"
+                  },
+                  "AWPROT": {
+                    "physical_name": "m_axi_awprot",
+                    "direction": "O",
+                    "left": "2",
+                    "right": "0"
+                  },
+                  "AWVALID": {
+                    "physical_name": "m_axi_awvalid",
+                    "direction": "O"
+                  },
+                  "AWREADY": {
+                    "physical_name": "m_axi_awready",
+                    "direction": "I"
+                  },
+                  "WDATA": {
+                    "physical_name": "m_axi_wdata",
+                    "direction": "O",
+                    "left": "63",
+                    "right": "0"
+                  },
+                  "WSTRB": {
+                    "physical_name": "m_axi_wstrb",
+                    "direction": "O",
+                    "left": "7",
+                    "right": "0"
+                  },
+                  "WLAST": {
+                    "physical_name": "m_axi_wlast",
+                    "direction": "O"
+                  },
+                  "WVALID": {
+                    "physical_name": "m_axi_wvalid",
+                    "direction": "O"
+                  },
+                  "WREADY": {
+                    "physical_name": "m_axi_wready",
+                    "direction": "I"
+                  },
+                  "BID": {
+                    "physical_name": "m_axi_bid",
+                    "direction": "I",
+                    "left": "5",
+                    "right": "0"
+                  },
+                  "BRESP": {
+                    "physical_name": "m_axi_bresp",
+                    "direction": "I",
+                    "left": "1",
+                    "right": "0"
+                  },
+                  "BVALID": {
+                    "physical_name": "m_axi_bvalid",
+                    "direction": "I"
+                  },
+                  "BREADY": {
+                    "physical_name": "m_axi_bready",
+                    "direction": "O"
+                  },
+                  "ARID": {
+                    "physical_name": "m_axi_arid",
+                    "direction": "O",
+                    "left": "5",
+                    "right": "0"
+                  },
+                  "ARADDR": {
+                    "physical_name": "m_axi_araddr",
+                    "direction": "O",
+                    "left": "31",
+                    "right": "0"
+                  },
+                  "ARLEN": {
+                    "physical_name": "m_axi_arlen",
+                    "direction": "O",
+                    "left": "7",
+                    "right": "0"
+                  },
+                  "ARSIZE": {
+                    "physical_name": "m_axi_arsize",
+                    "direction": "O",
+                    "left": "2",
+                    "right": "0"
+                  },
+                  "ARBURST": {
+                    "physical_name": "m_axi_arburst",
+                    "direction": "O",
+                    "left": "1",
+                    "right": "0"
+                  },
+                  "ARLOCK": {
+                    "physical_name": "m_axi_arlock",
+                    "direction": "O"
+                  },
+                  "ARCACHE": {
+                    "physical_name": "m_axi_arcache",
+                    "direction": "O",
+                    "left": "3",
+                    "right": "0"
+                  },
+                  "ARPROT": {
+                    "physical_name": "m_axi_arprot",
+                    "direction": "O",
+                    "left": "2",
+                    "right": "0"
+                  },
+                  "ARVALID": {
+                    "physical_name": "m_axi_arvalid",
+                    "direction": "O"
+                  },
+                  "ARREADY": {
+                    "physical_name": "m_axi_arready",
+                    "direction": "I"
+                  },
+                  "RID": {
+                    "physical_name": "m_axi_rid",
+                    "direction": "I",
+                    "left": "5",
+                    "right": "0"
+                  },
+                  "RDATA": {
+                    "physical_name": "m_axi_rdata",
+                    "direction": "I",
+                    "left": "63",
+                    "right": "0"
+                  },
+                  "RRESP": {
+                    "physical_name": "m_axi_rresp",
+                    "direction": "I",
+                    "left": "1",
+                    "right": "0"
+                  },
+                  "RLAST": {
+                    "physical_name": "m_axi_rlast",
+                    "direction": "I"
+                  },
+                  "RVALID": {
+                    "physical_name": "m_axi_rvalid",
+                    "direction": "I"
+                  },
+                  "RREADY": {
+                    "physical_name": "m_axi_rready",
+                    "direction": "O"
+                  }
+                }
+              }
+            },
+            "ports": {
+              "aclk": {
+                "type": "clk",
+                "direction": "I",
+                "parameters": {
+                  "ASSOCIATED_BUSIF": {
+                    "value": "m_cmd_resp_axis:s_cmd_axis:m_axi",
+                    "value_src": "constant"
+                  },
+                  "ASSOCIATED_RESET": {
+                    "value": "resetn",
+                    "value_src": "constant"
+                  },
+                  "FREQ_HZ": {
+                    "value": "100000000",
+                    "value_src": "user_prop"
+                  },
+                  "CLK_DOMAIN": {
+                    "value": "design_1_processing_system7_0_0_FCLK_CLK1",
+                    "value_src": "default_prop"
+                  }
+                }
+              },
+              "resetn": {
+                "type": "rst",
+                "direction": "I",
+                "parameters": {
+                  "POLARITY": {
+                    "value": "ACTIVE_LOW",
+                    "value_src": "constant"
+                  }
+                }
+              },
+              "swap_fb": {
+                "direction": "O"
+              },
+              "swap_fb_enable_vsync": {
+                "direction": "O"
+              },
+              "fb_addr": {
+                "direction": "O",
+                "left": "31",
+                "right": "0"
+              },
+              "fb_size": {
+                "direction": "O",
+                "left": "19",
+                "right": "0"
+              },
+              "fb_swapped": {
+                "direction": "I"
+              },
+              "perfBusy": {
+                "direction": "O"
+              },
+              "perfTriangleRendering": {
+                "direction": "O"
+              },
+              "perfRasterizerStall": {
+                "direction": "O"
+              }
+            },
+            "addressing": {
+              "address_spaces": {
+                "m_axi": {
+                  "range": "4G",
+                  "width": "32"
+                }
+              }
+            }
+          },
+          "rix_hp3_interconnect": {
+            "vlnv": "xilinx.com:ip:axi_interconnect:2.1",
+            "xci_path": "ip\\design_1_axi_interconnect_0_5\\design_1_axi_interconnect_0_5.xci",
+            "inst_hier_path": "processing_av_system/rix_hp3_interconnect",
+            "xci_name": "design_1_axi_interconnect_0_5",
+            "parameters": {
+              "NUM_MI": {
+                "value": "1"
+              }
+            },
+            "interface_ports": {
+              "S00_AXI": {
+                "mode": "Slave",
+                "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+              },
+              "M00_AXI": {
+                "mode": "Master",
+                "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+              }
+            },
+            "ports": {
+              "ACLK": {
+                "type": "clk",
+                "direction": "I",
+                "parameters": {
+                  "ASSOCIATED_RESET": {
+                    "value": "ARESETN"
+                  }
+                }
+              },
+              "ARESETN": {
+                "type": "rst",
+                "direction": "I"
+              },
+              "S00_ACLK": {
+                "type": "clk",
+                "direction": "I",
+                "parameters": {
+                  "ASSOCIATED_BUSIF": {
+                    "value": "S00_AXI"
+                  },
+                  "ASSOCIATED_RESET": {
+                    "value": "S00_ARESETN"
+                  }
+                }
+              },
+              "S00_ARESETN": {
+                "type": "rst",
+                "direction": "I"
+              },
+              "M00_ACLK": {
+                "type": "clk",
+                "direction": "I",
+                "parameters": {
+                  "ASSOCIATED_BUSIF": {
+                    "value": "M00_AXI"
+                  },
+                  "ASSOCIATED_RESET": {
+                    "value": "M00_ARESETN"
+                  }
+                }
+              },
+              "M00_ARESETN": {
+                "type": "rst",
+                "direction": "I"
+              }
+            },
+            "components": {
+              "s00_couplers": {
+                "interface_ports": {
+                  "M_AXI": {
+                    "mode": "Master",
+                    "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                    "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                  },
+                  "S_AXI": {
+                    "mode": "Slave",
+                    "vlnv_bus_definition": "xilinx.com:interface:aximm:1.0",
+                    "vlnv": "xilinx.com:interface:aximm_rtl:1.0"
+                  }
+                },
+                "ports": {
+                  "M_ACLK": {
+                    "type": "clk",
+                    "direction": "I",
+                    "parameters": {
+                      "ASSOCIATED_BUSIF": {
+                        "value": "M_AXI"
+                      },
+                      "ASSOCIATED_RESET": {
+                        "value": "M_ARESETN"
+                      }
+                    }
+                  },
+                  "M_ARESETN": {
+                    "type": "rst",
+                    "direction": "I"
+                  },
+                  "S_ACLK": {
+                    "type": "clk",
+                    "direction": "I",
+                    "parameters": {
+                      "ASSOCIATED_BUSIF": {
+                        "value": "S_AXI"
+                      },
+                      "ASSOCIATED_RESET": {
+                        "value": "S_ARESETN"
+                      }
+                    }
+                  },
+                  "S_ARESETN": {
+                    "type": "rst",
+                    "direction": "I"
+                  }
+                },
+                "components": {
+                  "auto_pc": {
+                    "vlnv": "xilinx.com:ip:axi_protocol_converter:2.1",
+                    "ip_revision": "29",
+                    "xci_name": "design_1_auto_pc_4",
+                    "xci_path": "ip\\design_1_auto_pc_4\\design_1_auto_pc_4.xci",
+                    "inst_hier_path": "processing_av_system/rix_hp3_interconnect/s00_couplers/auto_pc",
+                    "parameters": {
+                      "MI_PROTOCOL": {
+                        "value": "AXI3"
+                      },
+                      "SI_PROTOCOL": {
+                        "value": "AXI4"
+                      }
+                    },
+                    "interface_ports": {
+                      "S_AXI": {
+                        "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                        "mode": "Slave",
+                        "bridges": [
+                          "M_AXI"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "interface_nets": {
+                  "auto_pc_to_s00_couplers": {
+                    "interface_ports": [
+                      "M_AXI",
+                      "auto_pc/M_AXI"
+                    ]
+                  },
+                  "s00_couplers_to_auto_pc": {
+                    "interface_ports": [
+                      "S_AXI",
+                      "auto_pc/S_AXI"
+                    ]
+                  }
+                },
+                "nets": {
+                  "S_ACLK_1": {
+                    "ports": [
+                      "S_ACLK",
+                      "auto_pc/aclk"
+                    ]
+                  },
+                  "S_ARESETN_1": {
+                    "ports": [
+                      "S_ARESETN",
+                      "auto_pc/aresetn"
+                    ]
+                  }
+                }
+              }
+            },
+            "interface_nets": {
+              "rix_hp3_interconnect_to_s00_couplers": {
+                "interface_ports": [
+                  "S00_AXI",
+                  "s00_couplers/S_AXI"
+                ]
+              },
+              "s00_couplers_to_rix_hp3_interconnect": {
+                "interface_ports": [
+                  "s00_couplers/M_AXI",
+                  "M00_AXI"
+                ]
+              }
+            },
+            "nets": {
+              "S00_ACLK_1": {
+                "ports": [
+                  "S00_ACLK",
+                  "s00_couplers/S_ACLK"
+                ]
+              },
+              "S00_ARESETN_1": {
+                "ports": [
+                  "S00_ARESETN",
+                  "s00_couplers/S_ARESETN"
+                ]
+              },
+              "rix_hp3_interconnect_ACLK_net": {
+                "ports": [
+                  "M00_ACLK",
+                  "s00_couplers/M_ACLK"
+                ]
+              },
+              "rix_hp3_interconnect_ARESETN_net": {
+                "ports": [
+                  "M00_ARESETN",
+                  "s00_couplers/M_ARESETN"
+                ]
+              }
+            }
+          },
+          "rix_te1": {
+            "vlnv": "xilinx.com:ip:xlconstant:1.1",
+            "ip_revision": "8",
+            "xci_name": "design_1_xlconstant_0_0",
+            "xci_path": "ip\\design_1_xlconstant_0_0_1\\design_1_xlconstant_0_0.xci",
+            "inst_hier_path": "processing_av_system/rix_te1"
+          },
+          "rix_cmd_fifo": {
+            "vlnv": "xilinx.com:ip:axi_fifo_mm_s:4.3",
+            "ip_revision": "1",
+            "xci_name": "design_1_axi_fifo_mm_s_0_0",
+            "xci_path": "ip\\design_1_axi_fifo_mm_s_0_0\\design_1_axi_fifo_mm_s_0_0.xci",
+            "inst_hier_path": "processing_av_system/rix_cmd_fifo",
+            "parameters": {
+              "C_USE_RX_DATA": {
+                "value": "0"
+              },
+              "C_USE_TX_CTRL": {
+                "value": "0"
+              }
+            }
+          },
+          "rix_cmd_dma": {
+            "vlnv": "xilinx.com:ip:axi_dma:7.1",
+            "ip_revision": "30",
+            "xci_name": "design_1_axi_dma_0_0",
+            "xci_path": "ip\\design_1_axi_dma_0_0\\design_1_axi_dma_0_0.xci",
+            "inst_hier_path": "processing_av_system/rix_cmd_dma",
+            "parameters": {
+              "c_include_s2mm": {
+                "value": "0"
+              },
+              "c_include_sg": {
+                "value": "0"
+              }
+            },
+            "interface_ports": {
+              "M_AXI_MM2S": {
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                "mode": "Master",
+                "address_space_ref": "Data_MM2S",
+                "base_address": {
+                  "minimum": "0x00000000",
+                  "maximum": "0xFFFFFFFF",
+                  "width": "32"
+                }
+              }
+            },
+            "addressing": {
+              "address_spaces": {
+                "Data_MM2S": {
+                  "range": "4G",
+                  "width": "32"
+                }
+              }
+            }
+          },
+          "rix_cmd_dma_pc": {
+            "vlnv": "xilinx.com:ip:axi_protocol_converter:2.1",
+            "ip_revision": "29",
+            "xci_name": "design_1_axi_protocol_convert_1_0",
+            "xci_path": "ip\\design_1_axi_protocol_convert_1_0\\design_1_axi_protocol_convert_1_0.xci",
+            "inst_hier_path": "processing_av_system/rix_cmd_dma_pc",
+            "interface_ports": {
+              "S_AXI": {
+                "vlnv": "xilinx.com:interface:aximm_rtl:1.0",
+                "mode": "Slave",
+                "bridges": [
+                  "M_AXI"
+                ]
+              }
+            }
+          },
+          "rix_cmd_axis_fix": {
+            "vlnv": "xilinx.com:ip:axis_subset_converter:1.1",
+            "ip_revision": "29",
+            "xci_name": "design_1_axis_subset_converter_0_0",
+            "xci_path": "ip\\design_1_axis_subset_converter_0_0_1\\design_1_axis_subset_converter_0_0.xci",
+            "inst_hier_path": "processing_av_system/rix_cmd_axis_fix"
           }
         },
         "interface_nets": {
@@ -7099,6 +8194,12 @@
             "interface_ports": [
               "DDR",
               "processing_system7_0/DDR"
+            ]
+          },
+          "RasterIX_EF_0_m_axi": {
+            "interface_ports": [
+              "RasterIX_0/m_axi",
+              "rix_hp3_interconnect/S00_AXI"
             ]
           },
           "S_AXI_1": {
@@ -7143,6 +8244,12 @@
               "axi_register_slice_0/S_AXI"
             ]
           },
+          "axi_interconnect_0_M00_AXI": {
+            "interface_ports": [
+              "rix_hp3_interconnect/M00_AXI",
+              "processing_system7_0/S_AXI_HP3"
+            ]
+          },
           "axi_protocol_convert_0_M_AXI": {
             "interface_ports": [
               "M_AXI1",
@@ -7173,6 +8280,18 @@
               "audio_video_engine/S_AXI_LITE_overlay"
             ]
           },
+          "interconnect_matrix_M09_AXI": {
+            "interface_ports": [
+              "rix_cmd_fifo/S_AXI",
+              "interconnect_matrix/M09_AXI"
+            ]
+          },
+          "interconnect_matrix_M10_AXI": {
+            "interface_ports": [
+              "rix_cmd_dma/S_AXI_LITE",
+              "interconnect_matrix/M10_AXI"
+            ]
+          },
           "processing_system7_0_M_AXI_GP0": {
             "interface_ports": [
               "processing_system7_0/M_AXI_GP0",
@@ -7183,6 +8302,30 @@
             "interface_ports": [
               "processing_system7_0/M_AXI_GP1",
               "axi_protocol_convert_0/S_AXI"
+            ]
+          },
+          "rix_cmd_axis_fix_M_AXIS": {
+            "interface_ports": [
+              "rix_cmd_axis_fix/M_AXIS",
+              "RasterIX_0/s_cmd_axis"
+            ]
+          },
+          "rix_cmd_dma_M_AXIS_MM2S": {
+            "interface_ports": [
+              "rix_cmd_axis_fix/S_AXIS",
+              "rix_cmd_dma/M_AXIS_MM2S"
+            ]
+          },
+          "rix_cmd_dma_M_AXI_MM2S": {
+            "interface_ports": [
+              "rix_cmd_dma/M_AXI_MM2S",
+              "rix_cmd_dma_pc/S_AXI"
+            ]
+          },
+          "rix_cmd_dma_pc_M_AXI": {
+            "interface_ports": [
+              "rix_cmd_dma_pc/M_AXI",
+              "processing_system7_0/S_AXI_GP1"
             ]
           },
           "s_axi_ctrl_1": {
@@ -7367,7 +8510,15 @@
             "ports": [
               "interconnect_matrix/peripheral_aresetn",
               "audio_video_engine/s_axi_ctrl_aresetn",
-              "clock_generation/s_axi_aresetn"
+              "clock_generation/s_axi_aresetn",
+              "RasterIX_0/resetn",
+              "rix_hp3_interconnect/ARESETN",
+              "rix_hp3_interconnect/S00_ARESETN",
+              "rix_hp3_interconnect/M00_ARESETN",
+              "rix_cmd_fifo/s_axi_aresetn",
+              "rix_cmd_dma_pc/aresetn",
+              "rix_cmd_dma/axi_resetn",
+              "rix_cmd_axis_fix/aresetn"
             ]
           },
           "proc_sys_reset_0_peripheral_aresetn": {
@@ -7401,7 +8552,18 @@
               "clock_generation/s_axi_aclk",
               "AXI_clk",
               "interconnect_matrix/S00_ACLK",
-              "processing_system7_0/M_AXI_GP0_ACLK"
+              "processing_system7_0/M_AXI_GP0_ACLK",
+              "rix_hp3_interconnect/ACLK",
+              "rix_hp3_interconnect/S00_ACLK",
+              "rix_hp3_interconnect/M00_ACLK",
+              "processing_system7_0/S_AXI_HP3_ACLK",
+              "RasterIX_0/aclk",
+              "rix_cmd_fifo/s_axi_aclk",
+              "rix_cmd_dma_pc/aclk",
+              "rix_cmd_dma/s_axi_lite_aclk",
+              "rix_cmd_dma/m_axi_mm2s_aclk",
+              "processing_system7_0/S_AXI_GP1_ACLK",
+              "rix_cmd_axis_fix/aclk"
             ]
           },
           "processing_system7_0_FCLK_CLK2": {
@@ -7424,6 +8586,13 @@
             "ports": [
               "processing_system7_0/IRQ_P2F_USB0",
               "xlconcat_0/In1"
+            ]
+          },
+          "rix_te1_dout": {
+            "ports": [
+              "rix_te1/dout",
+              "RasterIX_0/fb_swapped",
+              "RasterIX_0/m_cmd_resp_axis_tready"
             ]
           },
           "vid_clk_1": {
@@ -8710,6 +9879,17 @@
                 "offset": "0x7FC10000",
                 "range": "64K"
               },
+              "SEG_rix_cmd_dma_Reg": {
+                "address_block": "/processing_av_system/rix_cmd_dma/S_AXI_LITE/Reg",
+                "offset": "0x7FCA0000",
+                "range": "64K"
+              },
+              "SEG_rix_cmd_fifo_Mem0": {
+                "address_block": "/processing_av_system/rix_cmd_fifo/S_AXI/Mem0",
+                "offset": "0x7FC40000",
+                "range": "64K",
+                "offset_high_param": "C_HIGHADDR"
+              },
               "SEG_video_formatter_0_reg0": {
                 "address_block": "/processing_av_system/audio_video_engine/video/video_formatter_0/S_AXI/reg0",
                 "offset": "0x7FC20000",
@@ -8768,6 +9948,50 @@
                 "address_block": "/processing_av_system/processing_system7_0/S_AXI_HP1/HP1_DDR_LOWOCM",
                 "offset": "0x00000000",
                 "range": "1G"
+              }
+            }
+          }
+        }
+      },
+      "/processing_av_system/RasterIX_0": {
+        "address_spaces": {
+          "m_axi": {
+            "segments": {
+              "SEG_processing_system7_0_HP3_DDR_LOWOCM": {
+                "address_block": "/processing_av_system/processing_system7_0/S_AXI_HP3/HP3_DDR_LOWOCM",
+                "offset": "0x00000000",
+                "range": "512M"
+              }
+            }
+          }
+        }
+      },
+      "/processing_av_system/rix_cmd_dma": {
+        "address_spaces": {
+          "Data_MM2S": {
+            "segments": {
+              "SEG_processing_system7_0_GP1_DDR_LOWOCM": {
+                "address_block": "/processing_av_system/processing_system7_0/S_AXI_GP1/GP1_DDR_LOWOCM",
+                "offset": "0x00000000",
+                "range": "1G"
+              },
+              "SEG_processing_system7_0_GP1_IOP": {
+                "address_block": "/processing_av_system/processing_system7_0/S_AXI_GP1/GP1_IOP",
+                "offset": "0xE0000000",
+                "range": "4M",
+                "is_excluded": "TRUE"
+              },
+              "SEG_processing_system7_0_GP1_M_AXI_GP0": {
+                "address_block": "/processing_av_system/processing_system7_0/S_AXI_GP1/GP1_M_AXI_GP0",
+                "offset": "0x40000000",
+                "range": "1G",
+                "is_excluded": "TRUE"
+              },
+              "SEG_processing_system7_0_GP1_M_AXI_GP1": {
+                "address_block": "/processing_av_system/processing_system7_0/S_AXI_GP1/GP1_M_AXI_GP1",
+                "offset": "0x80000000",
+                "range": "1G",
+                "is_excluded": "TRUE"
               }
             }
           }

@@ -82,12 +82,16 @@ public:
   xtlm::xtlm_aximm_initiator_socket* M_AXI_GP1_wr_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_ACP_rd_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_ACP_wr_socket;
+  xtlm::xtlm_aximm_target_socket* S_AXI_GP1_rd_socket;
+  xtlm::xtlm_aximm_target_socket* S_AXI_GP1_wr_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP0_rd_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP0_wr_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP1_rd_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP1_wr_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP2_rd_socket;
   xtlm::xtlm_aximm_target_socket* S_AXI_HP2_wr_socket;
+  xtlm::xtlm_aximm_target_socket* S_AXI_HP3_rd_socket;
+  xtlm::xtlm_aximm_target_socket* S_AXI_HP3_wr_socket;
 
   // module socket-to-socket TLM interfaces
 

@@ -191,6 +191,24 @@
             "V3": {
                 "VT": "AC",
                 "BA": "0x00000000",
+                "HA": "0x1FFFFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "m_axi",
+                "MX": "/processing_av_system/RasterIX_0",
+                "MI": "m_axi",
+                "MS": "SEG_processing_system7_0_HP3_DDR_LOWOCM",
+                "MV": "xilinx.com:module_ref:RasterIX_EF:1.0",
+                "SX": "/processing_av_system/processing_system7_0",
+                "SI": "S_AXI_HP3",
+                "SS": "HP3_DDR_LOWOCM",
+                "SV": "xilinx.com:ip:processing_system7:5.5",
+                "TM": "both",
+                "TU": "memory"
+            },
+            "V4": {
+                "VT": "AC",
+                "BA": "0x00000000",
                 "HA": "0x3FFFFFFF",
                 "BP": "C_BASEADDR",
                 "HP": "C_HIGHADDR",
@@ -206,7 +224,7 @@
                 "TM": "both",
                 "TU": "memory"
             },
-            "V4": {
+            "V5": {
                 "VT": "AC",
                 "BA": "0x00000000",
                 "HA": "0x3FFFFFFF",
@@ -224,7 +242,7 @@
                 "TM": "both",
                 "TU": "memory"
             },
-            "V5": {
+            "V6": {
                 "VT": "AC",
                 "BA": "0x00000000",
                 "HA": "0x3FFFFFFF",
@@ -242,7 +260,25 @@
                 "TM": "both",
                 "TU": "memory"
             },
-            "V6": {
+            "V7": {
+                "VT": "AC",
+                "BA": "0x00000000",
+                "HA": "0x3FFFFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data_MM2S",
+                "MX": "/processing_av_system/rix_cmd_dma",
+                "MI": "M_AXI_MM2S",
+                "MS": "SEG_processing_system7_0_GP1_DDR_LOWOCM",
+                "MV": "xilinx.com:ip:axi_dma:7.1",
+                "SX": "/processing_av_system/processing_system7_0",
+                "SI": "S_AXI_GP1",
+                "SS": "GP1_DDR_LOWOCM",
+                "SV": "xilinx.com:ip:processing_system7:5.5",
+                "TM": "both",
+                "TU": "memory"
+            },
+            "V8": {
                 "VT": "AC",
                 "BA": "0x20000000",
                 "HA": "0x3FFFFFFF",
@@ -260,7 +296,7 @@
                 "TM": "both",
                 "TU": "memory"
             },
-            "V7": {
+            "V9": {
                 "VT": "AC",
                 "BA": "0x40000000",
                 "HA": "0x7FFFFFFF",
@@ -278,7 +314,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V8": {
+            "V10": {
                 "VT": "AC",
                 "BA": "0x7FC00000",
                 "HA": "0x7FC0FFFF",
@@ -296,7 +332,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V9": {
+            "V11": {
                 "VT": "AC",
                 "BA": "0x7FC10000",
                 "HA": "0x7FC1FFFF",
@@ -314,7 +350,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V10": {
+            "V12": {
                 "VT": "AC",
                 "BA": "0x7FC20000",
                 "HA": "0x7FC2FFFF",
@@ -332,7 +368,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V11": {
+            "V13": {
                 "VT": "AC",
                 "BA": "0x7FC30000",
                 "HA": "0x7FC3FFFF",
@@ -350,7 +386,25 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V12": {
+            "V14": {
+                "VT": "AC",
+                "BA": "0x7FC40000",
+                "HA": "0x7FC4FFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data",
+                "MX": "/processing_av_system/processing_system7_0",
+                "MI": "M_AXI_GP0",
+                "MS": "SEG_rix_cmd_fifo_Mem0",
+                "MV": "xilinx.com:ip:processing_system7:5.5",
+                "SX": "/processing_av_system/rix_cmd_fifo",
+                "SI": "S_AXI",
+                "SS": "Mem0",
+                "SV": "xilinx.com:ip:axi_fifo_mm_s:4.3",
+                "TM": "both",
+                "TU": "register"
+            },
+            "V15": {
                 "VT": "AC",
                 "BA": "0x7FC50000",
                 "HA": "0x7FC5FFFF",
@@ -368,7 +422,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V13": {
+            "V16": {
                 "VT": "AC",
                 "BA": "0x7FC60000",
                 "HA": "0x7FC6FFFF",
@@ -386,7 +440,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V14": {
+            "V17": {
                 "VT": "AC",
                 "BA": "0x7FC70000",
                 "HA": "0x7FC7FFFF",
@@ -404,7 +458,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V15": {
+            "V18": {
                 "VT": "AC",
                 "BA": "0x7FC80000",
                 "HA": "0x7FC8FFFF",
@@ -422,7 +476,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V16": {
+            "V19": {
                 "VT": "AC",
                 "BA": "0x7FC90000",
                 "HA": "0x7FC9FFFF",
@@ -440,7 +494,25 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V17": {
+            "V20": {
+                "VT": "AC",
+                "BA": "0x7FCA0000",
+                "HA": "0x7FCAFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data",
+                "MX": "/processing_av_system/processing_system7_0",
+                "MI": "M_AXI_GP0",
+                "MS": "SEG_rix_cmd_dma_Reg",
+                "MV": "xilinx.com:ip:processing_system7:5.5",
+                "SX": "/processing_av_system/rix_cmd_dma",
+                "SI": "S_AXI_LITE",
+                "SS": "Reg",
+                "SV": "xilinx.com:ip:axi_dma:7.1",
+                "TM": "both",
+                "TU": "register"
+            },
+            "V21": {
                 "VT": "AC",
                 "BA": "0x80000000",
                 "HA": "0x9FFFFFFF",
@@ -458,7 +530,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V18": {
+            "V22": {
                 "VT": "AC",
                 "BA": "0x80000000",
                 "HA": "0xBFFFFFFF",
@@ -476,7 +548,7 @@
                 "TM": "both",
                 "TU": "register"
             },
-            "V19": {
+            "V23": {
                 "VT": "AC",
                 "BA": "0xE0000000",
                 "HA": "0xE03FFFFF",
@@ -490,6 +562,60 @@
                 "SX": "/processing_av_system/processing_system7_0",
                 "SI": "S_AXI_ACP",
                 "SS": "ACP_IOP",
+                "SV": "xilinx.com:ip:processing_system7:5.5",
+                "TM": "both",
+                "TU": "register"
+            },
+            "V24": {
+                "VT": "ACE",
+                "BA": "0x40000000",
+                "HA": "0x7FFFFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data_MM2S",
+                "MX": "/processing_av_system/rix_cmd_dma",
+                "MI": "M_AXI_MM2S",
+                "MS": "SEG_processing_system7_0_GP1_M_AXI_GP0",
+                "MV": "xilinx.com:ip:axi_dma:7.1",
+                "SX": "/processing_av_system/processing_system7_0",
+                "SI": "S_AXI_GP1",
+                "SS": "GP1_M_AXI_GP0",
+                "SV": "xilinx.com:ip:processing_system7:5.5",
+                "TM": "both",
+                "TU": "register"
+            },
+            "V25": {
+                "VT": "ACE",
+                "BA": "0x80000000",
+                "HA": "0xBFFFFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data_MM2S",
+                "MX": "/processing_av_system/rix_cmd_dma",
+                "MI": "M_AXI_MM2S",
+                "MS": "SEG_processing_system7_0_GP1_M_AXI_GP1",
+                "MV": "xilinx.com:ip:axi_dma:7.1",
+                "SX": "/processing_av_system/processing_system7_0",
+                "SI": "S_AXI_GP1",
+                "SS": "GP1_M_AXI_GP1",
+                "SV": "xilinx.com:ip:processing_system7:5.5",
+                "TM": "both",
+                "TU": "register"
+            },
+            "V26": {
+                "VT": "ACE",
+                "BA": "0xE0000000",
+                "HA": "0xE03FFFFF",
+                "BP": "C_BASEADDR",
+                "HP": "C_HIGHADDR",
+                "MA": "Data_MM2S",
+                "MX": "/processing_av_system/rix_cmd_dma",
+                "MI": "M_AXI_MM2S",
+                "MS": "SEG_processing_system7_0_GP1_IOP",
+                "MV": "xilinx.com:ip:axi_dma:7.1",
+                "SX": "/processing_av_system/processing_system7_0",
+                "SI": "S_AXI_GP1",
+                "SS": "GP1_IOP",
                 "SV": "xilinx.com:ip:processing_system7:5.5",
                 "TM": "both",
                 "TU": "register"
@@ -586,6 +712,41 @@
             },
             {
                 "src": "V19",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V20",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V21",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V22",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V23",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V24",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V25",
+                "trg": "V2",
+                "EH": "2"
+            },
+            {
+                "src": "V26",
                 "trg": "V2",
                 "EH": "2"
             }

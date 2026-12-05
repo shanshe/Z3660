@@ -1,7 +1,7 @@
 Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2023 Advanced Micro Devices, Inc. All Rights Reserved.
 ---------------------------------------------------------------------------------------------------------------------------------------------
 | Tool Version : Vivado v.2023.2 (win64) Build 4029153 Fri Oct 13 20:14:34 MDT 2023
-| Date         : Wed May  6 09:37:49 2026
+| Date         : Fri Oct 30 22:29:32 2026
 | Host         : CoreBox-X running 64-bit major release  (build 9200)
 | Command      : report_clock_utilization -file design_1_wrapper_clock_utilization_routed.rpt
 | Design       : design_1_wrapper
@@ -69,13 +69,13 @@ Table of Contents
 +-----------+-----------+-----------------+------------+----------------+--------------+-------------------+-------------+-----------------+--------------+---------------------------------+----------------------------------------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------+
 | Global Id | Source Id | Driver Type/Pin | Constraint | Site           | Clock Region | Load Clock Region | Clock Loads | Non-Clock Loads | Clock Period | Clock                           | Driver Pin                                                                                               | Net                                                                                                                            |
 +-----------+-----------+-----------------+------------+----------------+--------------+-------------------+-------------+-----------------+--------------+---------------------------------+----------------------------------------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------+
-| g0        | src0      | BUFG/O          | None       | BUFGCTRL_X0Y29 | n/a          |                 6 |        6302 |               0 |       10.000 | clk_fpga_1                      | design_1_i/processing_av_system/processing_system7_0/inst/buffer_fclk_clk_1.FCLK_CLK_1_BUFG/O            | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
-| g1        | src1      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y1  | n/a          |                 4 |        2648 |               0 |        5.000 | AXI_clk_design_1_clk_wiz_0_0    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk                                |
-| g1        | src2      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y1  | n/a          |                 4 |        2648 |               0 |        5.000 | AXI_clk_design_1_clk_wiz_0_0    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk                                |
+| g0        | src0      | BUFG/O          | None       | BUFGCTRL_X0Y29 | n/a          |                 6 |       22918 |               0 |       10.000 | clk_fpga_1                      | design_1_i/processing_av_system/processing_system7_0/inst/buffer_fclk_clk_1.FCLK_CLK_1_BUFG/O            | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
+| g1        | src1      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y1  | n/a          |                 3 |        2848 |               0 |        5.000 | AXI_clk_design_1_clk_wiz_0_0    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk                                |
+| g1        | src2      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y1  | n/a          |                 3 |        2848 |               0 |        5.000 | AXI_clk_design_1_clk_wiz_0_0    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk                                |
 | g2        | src1      | BUFH/O          | None       | BUFHCE_X0Y0    | X0Y0         |                 1 |           8 |               0 |        5.000 | AXI_clk_design_1_clk_wiz_0_0    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk_design_1_clk_wiz_0_0_en_clk    |
 | g3        | src3      | BUFG/O          | None       | BUFGCTRL_X0Y27 | n/a          |                 2 |         433 |               1 |        6.734 | clk_out1_design_1_clk_wiz_2_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1                               |
 | g4        | src4      | BUFG/O          | None       | BUFGCTRL_X0Y31 | n/a          |                 6 |         394 |               1 |        5.000 | clk_fpga_0                      | design_1_i/processing_av_system/processing_system7_0/inst/buffer_fclk_clk_0.FCLK_CLK_0_BUFG/O            | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                            |
-| g5        | src5      | BUFG/O          | None       | BUFGCTRL_X0Y8  | n/a          |                 3 |         391 |               0 |       54.231 | clk_out1_design_1_clk_wiz_3_0_1 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clkout1_buf/O                            | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
+| g5        | src5      | BUFG/O          | None       | BUFGCTRL_X0Y8  | n/a          |                 4 |         391 |               0 |       54.231 | clk_out1_design_1_clk_wiz_3_0_1 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clkout1_buf/O                            | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
 | g6        | src6      | BUFH/O          | None       | BUFHCE_X1Y0    | X1Y0         |                 1 |           8 |               0 |       40.000 | BCLK_clk_design_1_clk_wiz_0_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout4_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk_design_1_clk_wiz_0_0_en_clk   |
 | g7        | src6      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y4  | n/a          |                 1 |           0 |               1 |       40.000 | BCLK_clk_design_1_clk_wiz_0_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout4_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk                               |
 | g8        | src7      | BUFH/O          | None       | BUFHCE_X0Y3    | X0Y0         |                 1 |           8 |               0 |       40.000 | CLK90_clk_design_1_clk_wiz_0_0  | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout5_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk_design_1_clk_wiz_0_0_en_clk  |
@@ -83,7 +83,7 @@ Table of Contents
 | g10       | src8      | BUFH/O          | None       | BUFHCE_X1Y1    | X1Y0         |                 1 |           8 |               0 |       40.000 | CPUCLK_clk_design_1_clk_wiz_0_0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout6_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk_design_1_clk_wiz_0_0_en_clk |
 | g11       | src8      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y6  | n/a          |                 1 |           0 |               1 |       40.000 | CPUCLK_clk_design_1_clk_wiz_0_0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout6_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk                             |
 | g12       | src9      | BUFH/O          | None       | BUFHCE_X0Y1    | X0Y0         |                 1 |           8 |               0 |       10.000 | PCLK_clk_design_1_clk_wiz_0_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout2_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk_design_1_clk_wiz_0_0_en_clk   |
-| g13       | src9      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y2  | n/a          |                 2 |           0 |               2 |       10.000 | PCLK_clk_design_1_clk_wiz_0_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout2_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk                               |
+| g13       | src9      | BUFGCTRL/O      | None       | BUFGCTRL_X0Y2  | n/a          |                 2 |           0 |               4 |       10.000 | PCLK_clk_design_1_clk_wiz_0_0   | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout2_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk                               |
 | g14       | src10     | BUFH/O          | None       | BUFHCE_X0Y2    | X0Y0         |                 1 |           8 |               0 |       20.000 | nCLKEN_clk_design_1_clk_wiz_0_0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout3_buf_en/O | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk_design_1_clk_wiz_0_0_en_clk |
 | g15       | src10     | BUFGCTRL/O      | None       | BUFGCTRL_X0Y3  | n/a          |                 2 |           0 |               2 |       20.000 | nCLKEN_clk_design_1_clk_wiz_0_0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout3_buf/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk                             |
 | g16       | src4      | BUFG/O          | None       | BUFGCTRL_X0Y30 | n/a          |                 1 |           1 |               0 |        5.000 | clk_fpga_0                      | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkin1_bufg/O    | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clk_in1_design_1_clk_wiz_0_0           |
@@ -133,7 +133,7 @@ Table of Contents
 +----------+-----------------+------------+--------------+--------------+-------------+-----------------+--------------+------------+----------------------------------------------------------------------------+---------------------------------------------------------------------+
 | Local Id | Driver Type/Pin | Constraint | Site/BEL     | Clock Region | Clock Loads | Non-Clock Loads | Clock Period | Clock      | Driver Pin                                                                 | Net                                                                 |
 +----------+-----------------+------------+--------------+--------------+-------------+-----------------+--------------+------------+----------------------------------------------------------------------------+---------------------------------------------------------------------+
-| 0        | PS7/FCLKCLK[2]  | PS7_X0Y0   | PS7_X0Y0/PS7 | X0Y2         |        5719 |               0 |       10.000 | clk_fpga_2 | design_1_i/processing_av_system/processing_system7_0/inst/PS7_i/FCLKCLK[2] | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK2 |
+| 0        | PS7/FCLKCLK[2]  | PS7_X0Y0   | PS7_X0Y0/PS7 | X0Y2         |        5721 |               0 |       10.000 | clk_fpga_2 | design_1_i/processing_av_system/processing_system7_0/inst/PS7_i/FCLKCLK[2] | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK2 |
 +----------+-----------------+------------+--------------+--------------+-------------+-----------------+--------------+------------+----------------------------------------------------------------------------+---------------------------------------------------------------------+
 * Local Clocks in this context represents only clocks driven by non-global buffers
 ** Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
@@ -148,12 +148,12 @@ Table of Contents
 +-------------------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+
 | Clock Region Name | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail | Used | Avail |
 +-------------------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+
-| X0Y0              |    9 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 2497 |  2500 | 1203 |  1000 |    0 |    60 |    2 |    30 |    0 |    60 |
-| X1Y0              |    7 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 2289 |  3200 |  629 |   850 |    0 |    60 |    7 |    30 |    0 |    40 |
-| X0Y1              |    5 |    12 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 | 3242 |  1200 | 1280 |   400 |    0 |    20 |    0 |    10 |    0 |    20 |
-| X1Y1              |   10 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 5242 |  2600 | 1858 |   850 |    0 |    60 |    0 |    30 |    0 |    40 |
-| X0Y2              |    3 |    12 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |  973 |  1200 |  308 |   400 |    0 |    20 |    0 |    10 |    0 |    20 |
-| X1Y2              |    3 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    0 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 1167 |  2600 |  312 |   850 |    0 |    60 |    0 |    30 |    0 |    40 |
+| X0Y0              |   10 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 5129 |  2500 | 2358 |  1000 |    0 |    60 |   17 |    30 |    0 |    60 |
+| X1Y0              |    6 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 4019 |  3200 | 1034 |   850 |    0 |    60 |   23 |    30 |    0 |    40 |
+| X0Y1              |    3 |    12 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 | 4436 |  1200 | 1750 |   400 |    0 |    20 |    4 |    10 |    0 |    20 |
+| X1Y1              |    7 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    1 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 7447 |  2600 | 2417 |   850 |    0 |    60 |   14 |    30 |    0 |    40 |
+| X0Y2              |    6 |    12 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 |    0 |     0 | 3152 |  1200 | 1242 |   400 |    0 |    20 |    1 |    10 |    9 |    20 |
+| X1Y2              |    5 |    12 |    0 |     4 |    0 |     2 |    0 |     4 |    0 |     1 |    0 |     1 |    0 |     0 |    0 |     0 |    0 |    50 |    0 |    50 | 7022 |  2600 | 3332 |   850 |    0 |    60 |    1 |    30 |   12 |    40 |
 +-------------------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+------+-------+
 * Global Clock column represents track count; while other columns represents cell counts
 
@@ -177,7 +177,7 @@ All Modules
 +-----------+-----------------+-------------------+------------+-------------+---------------+-------------+----------+----------------+----------+---------------------------------------------------------------------+
 | Global Id | Driver Type/Pin | Driver Region (D) | Clock      | Period (ns) | Waveform (ns) | Slice Loads | IO Loads | Clocking Loads | GT Loads | Net                                                                 |
 +-----------+-----------------+-------------------+------------+-------------+---------------+-------------+----------+----------------+----------+---------------------------------------------------------------------+
-| g0        | BUFG/O          | n/a               | clk_fpga_1 |      10.000 | {0.000 5.000} |        6300 |        0 |              2 |        0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1 |
+| g0        | BUFG/O          | n/a               | clk_fpga_1 |      10.000 | {0.000 5.000} |       22815 |        0 |              2 |        0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1 |
 +-----------+-----------------+-------------------+------------+-------------+---------------+-------------+----------+----------------+----------+---------------------------------------------------------------------+
 * Slice Loads column represents load cell count of all cell types other than IO, GT and clock resources
 ** IO Loads column represents load cell count of IO types
@@ -185,13 +185,13 @@ All Modules
 **** GT Loads column represents load cell count of GT types
 
 
-+----+------+-------+-----------------------+
-|    | X0   | X1    | HORIZONTAL PROG DELAY |
-+----+------+-------+-----------------------+
-| Y2 |  235 |  1132 |                     0 |
-| Y1 |  955 |  2964 |                     0 |
-| Y0 |  120 |   896 |                     0 |
-+----+------+-------+-----------------------+
++----+-------+-------+-----------------------+
+|    | X0    | X1    | HORIZONTAL PROG DELAY |
++----+-------+-------+-----------------------+
+| Y2 |  1691 |  7666 |                     0 |
+| Y1 |  1905 |  7325 |                     0 |
+| Y0 |  1198 |  3032 |                     0 |
++----+-------+-------+-----------------------+
 
 
 8. Device Cell Placement Summary for Global Clock g1
@@ -200,7 +200,7 @@ All Modules
 +-----------+-----------------+-------------------+------------------------------+-------------+---------------+-------------+----------+----------------+----------+-------------------------------------------------------------------------------------------------+
 | Global Id | Driver Type/Pin | Driver Region (D) | Clock                        | Period (ns) | Waveform (ns) | Slice Loads | IO Loads | Clocking Loads | GT Loads | Net                                                                                             |
 +-----------+-----------------+-------------------+------------------------------+-------------+---------------+-------------+----------+----------------+----------+-------------------------------------------------------------------------------------------------+
-| g1        | BUFGCTRL/O      | n/a               | AXI_clk_design_1_clk_wiz_0_0 |       5.000 | {0.000 2.500} |        2648 |        0 |              0 |        0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk |
+| g1        | BUFGCTRL/O      | n/a               | AXI_clk_design_1_clk_wiz_0_0 |       5.000 | {0.000 2.500} |        2848 |        0 |              0 |        0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk |
 +-----------+-----------------+-------------------+------------------------------+-------------+---------------+-------------+----------+----------------+----------+-------------------------------------------------------------------------------------------------+
 * Slice Loads column represents load cell count of all cell types other than IO, GT and clock resources
 ** IO Loads column represents load cell count of IO types
@@ -208,13 +208,13 @@ All Modules
 **** GT Loads column represents load cell count of GT types
 
 
-+----+-------+------+-----------------------+
-|    | X0    | X1   | HORIZONTAL PROG DELAY |
-+----+-------+------+-----------------------+
-| Y2 |   805 |   37 |                     0 |
-| Y1 |  1245 |  561 |                     0 |
-| Y0 |     0 |    0 |                     - |
-+----+-------+------+-----------------------+
++----+-------+-----+-----------------------+
+|    | X0    | X1  | HORIZONTAL PROG DELAY |
++----+-------+-----+-----------------------+
+| Y2 |  1616 |  87 |                     0 |
+| Y1 |  1145 |   0 |                     0 |
+| Y0 |     0 |   0 |                     - |
++----+-------+-----+-----------------------+
 
 
 9. Device Cell Placement Summary for Global Clock g2
@@ -254,13 +254,13 @@ All Modules
 **** GT Loads column represents load cell count of GT types
 
 
-+----+----+------+-----------------------+
-|    | X0 | X1   | HORIZONTAL PROG DELAY |
-+----+----+------+-----------------------+
-| Y2 |  0 |    0 |                     - |
-| Y1 |  0 |    1 |                     0 |
-| Y0 |  0 |  433 |                     0 |
-+----+----+------+-----------------------+
++----+------+----+-----------------------+
+|    | X0   | X1 | HORIZONTAL PROG DELAY |
++----+------+----+-----------------------+
+| Y2 |    0 |  0 |                     - |
+| Y1 |    0 |  1 |                     0 |
+| Y0 |  433 |  0 |                     0 |
++----+------+----+-----------------------+
 
 
 11. Device Cell Placement Summary for Global Clock g4
@@ -281,8 +281,8 @@ All Modules
 |    | X0   | X1 | HORIZONTAL PROG DELAY |
 +----+------+----+-----------------------+
 | Y2 |    1 |  0 |                     0 |
-| Y1 |  162 |  1 |                     0 |
-| Y0 |  222 |  1 |                     0 |
+| Y1 |  201 |  1 |                     0 |
+| Y0 |  183 |  1 |                     0 |
 +----+------+----+-----------------------+
 
 
@@ -300,13 +300,13 @@ All Modules
 **** GT Loads column represents load cell count of GT types
 
 
-+----+----+------+-----------------------+
-|    | X0 | X1   | HORIZONTAL PROG DELAY |
-+----+----+------+-----------------------+
-| Y2 |  0 |    0 |                     - |
-| Y1 |  0 |  191 |                     0 |
-| Y0 |  2 |  198 |                     0 |
-+----+----+------+-----------------------+
++----+------+-----+-----------------------+
+|    | X0   | X1  | HORIZONTAL PROG DELAY |
++----+------+-----+-----------------------+
+| Y2 |   34 |   0 |                     0 |
+| Y1 |    0 |   2 |                     0 |
+| Y0 |  307 |  48 |                     0 |
++----+------+-----+-----------------------+
 
 
 13. Device Cell Placement Summary for Global Clock g6
@@ -395,8 +395,8 @@ All Modules
 +----+----+----+-----------------------+
 |    | X0 | X1 | HORIZONTAL PROG DELAY |
 +----+----+----+-----------------------+
-| Y2 |  0 |  0 |                     - |
-| Y1 |  0 |  1 |                     0 |
+| Y2 |  0 |  1 |                     0 |
+| Y1 |  0 |  0 |                     - |
 | Y0 |  0 |  0 |                     - |
 +----+----+----+-----------------------+
 
@@ -441,8 +441,8 @@ All Modules
 +----+----+----+-----------------------+
 |    | X0 | X1 | HORIZONTAL PROG DELAY |
 +----+----+----+-----------------------+
-| Y2 |  0 |  0 |                     - |
-| Y1 |  0 |  1 |                     0 |
+| Y2 |  0 |  1 |                     0 |
+| Y1 |  0 |  0 |                     - |
 | Y0 |  0 |  0 |                     - |
 +----+----+----+-----------------------+
 
@@ -476,7 +476,7 @@ All Modules
 +-----------+-----------------+-------------------+-------------------------------+-------------+---------------+-------------+----------+----------------+----------+--------------------------------------------------------------------------------------------------+
 | Global Id | Driver Type/Pin | Driver Region (D) | Clock                         | Period (ns) | Waveform (ns) | Slice Loads | IO Loads | Clocking Loads | GT Loads | Net                                                                                              |
 +-----------+-----------------+-------------------+-------------------------------+-------------+---------------+-------------+----------+----------------+----------+--------------------------------------------------------------------------------------------------+
-| g13       | BUFGCTRL/O      | n/a               | PCLK_clk_design_1_clk_wiz_0_0 |      10.000 | {0.833 5.833} |           1 |        1 |              0 |        0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk |
+| g13       | BUFGCTRL/O      | n/a               | PCLK_clk_design_1_clk_wiz_0_0 |      10.000 | {0.833 5.833} |           3 |        1 |              0 |        0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk |
 +-----------+-----------------+-------------------+-------------------------------+-------------+---------------+-------------+----------+----------------+----------+--------------------------------------------------------------------------------------------------+
 * Slice Loads column represents load cell count of all cell types other than IO, GT and clock resources
 ** IO Loads column represents load cell count of IO types
@@ -487,8 +487,8 @@ All Modules
 +----+----+----+-----------------------+
 |    | X0 | X1 | HORIZONTAL PROG DELAY |
 +----+----+----+-----------------------+
-| Y2 |  0 |  1 |                     0 |
-| Y1 |  1 |  0 |                     0 |
+| Y2 |  3 |  1 |                     0 |
+| Y1 |  0 |  0 |                     - |
 | Y0 |  0 |  0 |                     - |
 +----+----+----+-----------------------+
 
@@ -533,8 +533,8 @@ All Modules
 +----+----+----+-----------------------+
 |    | X0 | X1 | HORIZONTAL PROG DELAY |
 +----+----+----+-----------------------+
-| Y2 |  0 |  0 |                     - |
-| Y1 |  1 |  1 |                     0 |
+| Y2 |  1 |  0 |                     0 |
+| Y1 |  0 |  1 |                     0 |
 | Y0 |  0 |  0 |                     - |
 +----+----+----+-----------------------+
 
@@ -634,19 +634,20 @@ All Modules
 27. Clock Region Cell Placement per Global Clock: Region X0Y0
 -------------------------------------------------------------
 
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
-| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF  | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                                            |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |         120 |               0 | 119 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
-| g4        | n/a   | BUFG/O          | None       |         222 |               0 | 221 |           1 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                            |
-| g5        | n/a   | BUFG/O          | None       |           2 |               0 |   2 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
-| g2        | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk_design_1_clk_wiz_0_0_en_clk    |
-| g8        | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk_design_1_clk_wiz_0_0_en_clk  |
-| g12       | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk_design_1_clk_wiz_0_0_en_clk   |
-| g14       | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk_design_1_clk_wiz_0_0_en_clk |
-| g16       | n/a   | BUFG/O          | None       |           1 |               0 |   0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clk_in1_design_1_clk_wiz_0_0           |
-| g17       | n/a   | BUFG/O          | None       |           1 |               0 |   0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkfbout_buf_design_1_clk_wiz_0_0      |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                                            |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| g0        | n/a   | BUFG/O          | None       |        1198 |               0 | 1186 |           0 |    9 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
+| g3        | n/a   | BUFG/O          | None       |         433 |               0 |  426 |           0 |    5 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1                               |
+| g4        | n/a   | BUFG/O          | None       |         183 |               0 |  182 |           1 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                            |
+| g5        | n/a   | BUFG/O          | None       |         307 |               0 |  305 |           1 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
+| g2        | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk_design_1_clk_wiz_0_0_en_clk    |
+| g8        | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk_design_1_clk_wiz_0_0_en_clk  |
+| g12       | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk_design_1_clk_wiz_0_0_en_clk   |
+| g14       | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk_design_1_clk_wiz_0_0_en_clk |
+| g16       | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clk_in1_design_1_clk_wiz_0_0           |
+| g17       | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkfbout_buf_design_1_clk_wiz_0_0      |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
 ** Non-Clock Loads column represents cell count of non-clock pin loads
 *** Columns FF, LUTRAM, RAMB through 'Hard IP' represents load cell counts
@@ -655,17 +656,16 @@ All Modules
 28. Clock Region Cell Placement per Global Clock: Region X1Y0
 -------------------------------------------------------------
 
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
-| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF  | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                                            |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |         896 |               0 | 893 |           0 |    1 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
-| g3        | n/a   | BUFG/O          | None       |         433 |               0 | 426 |           0 |    5 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1                               |
-| g4        | n/a   | BUFG/O          | None       |           1 |               0 |   0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                            |
-| g5        | n/a   | BUFG/O          | None       |         198 |               0 | 197 |           1 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
-| g6        | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk_design_1_clk_wiz_0_0_en_clk   |
-| g10       | n/a   | BUFH/O          | None       |           8 |               0 |   8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk_design_1_clk_wiz_0_0_en_clk |
-| g19       | n/a   | BUFG/O          | None       |           1 |               0 |   0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clkfbout_buf_design_1_clk_wiz_3_0                              |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                                            |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
+| g0        | n/a   | BUFG/O          | None       |        3032 |               0 | 3009 |           0 |   23 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                            |
+| g4        | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                            |
+| g5        | n/a   | BUFG/O          | None       |          48 |               0 |   48 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                       |
+| g6        | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk_design_1_clk_wiz_0_0_en_clk   |
+| g10       | n/a   | BUFH/O          | None       |           8 |               0 |    8 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk_design_1_clk_wiz_0_0_en_clk |
+| g19       | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clkfbout_buf_design_1_clk_wiz_3_0                              |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
 ** Non-Clock Loads column represents cell count of non-clock pin loads
 *** Columns FF, LUTRAM, RAMB through 'Hard IP' represents load cell counts
@@ -674,15 +674,13 @@ All Modules
 29. Clock Region Cell Placement per Global Clock: Region X0Y1
 -------------------------------------------------------------
 
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
-| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                |
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |         955 |               0 |  900 |          55 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                |
-| g1        | n/a   | BUFGCTRL/O      | None       |        1245 |               0 | 1197 |          48 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk    |
-| g4        | n/a   | BUFG/O          | None       |         162 |               0 |  162 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                |
-| g13       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk   |
-| g15       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk |
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
+| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                             |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
+| g0        | n/a   | BUFG/O          | None       |        1905 |               0 | 1855 |          46 |    4 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                             |
+| g1        | n/a   | BUFGCTRL/O      | None       |        1145 |               0 | 1097 |          48 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk |
+| g4        | n/a   | BUFG/O          | None       |         201 |               0 |  201 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                             |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
 ** Non-Clock Loads column represents cell count of non-clock pin loads
 *** Columns FF, LUTRAM, RAMB through 'Hard IP' represents load cell counts
@@ -694,15 +692,12 @@ All Modules
 +-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+---------------------------------------------------------------------------------------------------------------------------+
 | Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                                       |
 +-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+---------------------------------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |        2964 |               0 | 2948 |          15 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                       |
-| g1        | n/a   | BUFGCTRL/O      | None       |         561 |               0 |  561 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk                           |
+| g0        | n/a   | BUFG/O          | None       |        7325 |               0 | 7264 |          45 |   14 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                                       |
 | g3        | n/a   | BUFG/O          | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1                          |
 | g4        | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                                       |
-| g5        | n/a   | BUFG/O          | None       |         191 |               0 |  190 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                  |
+| g5        | n/a   | BUFG/O          | None       |           2 |               0 |    2 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                                                  |
 | g18       | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    1 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clkfbout_buf_design_1_clk_wiz_2_0 |
 | g7        | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk                          |
-| g9        | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk                         |
-| g11       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk                        |
 | g15       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk                        |
 +-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+---------------------------------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
@@ -713,13 +708,16 @@ All Modules
 31. Clock Region Cell Placement per Global Clock: Region X0Y2
 -------------------------------------------------------------
 
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
-| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF  | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                             |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |         235 |               0 | 234 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                             |
-| g1        | n/a   | BUFGCTRL/O      | None       |         805 |               0 | 739 |          65 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk |
-| g4        | n/a   | BUFG/O          | None       |           1 |               0 |   0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                             |
-+-----------+-------+-----------------+------------+-------------+-----------------+-----+-------------+------+-----+----+------+-----+---------+-------------------------------------------------------------------------------------------------+
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
+| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
+| g0        | n/a   | BUFG/O          | None       |        1691 |               0 | 1569 |         111 |    1 |   9 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                |
+| g1        | n/a   | BUFGCTRL/O      | None       |        1616 |               0 | 1549 |          66 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk    |
+| g4        | n/a   | BUFG/O          | None       |           1 |               0 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK0                                |
+| g5        | n/a   | BUFG/O          | None       |          34 |               0 |   34 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1                           |
+| g13       | n/a   | BUFGCTRL/O      | None       |           0 |               3 |    1 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk   |
+| g15       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
 ** Non-Clock Loads column represents cell count of non-clock pin loads
 *** Columns FF, LUTRAM, RAMB through 'Hard IP' represents load cell counts
@@ -728,13 +726,15 @@ All Modules
 32. Clock Region Cell Placement per Global Clock: Region X1Y2
 -------------------------------------------------------------
 
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------+
-| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                              |
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------+
-| g0        | n/a   | BUFG/O          | None       |        1132 |               0 | 1131 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                              |
-| g1        | n/a   | BUFGCTRL/O      | None       |          37 |               0 |   36 |           1 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk  |
-| g13       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk |
-+-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+--------------------------------------------------------------------------------------------------+
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
+| Global Id | Track | Driver Type/Pin | Constraint | Clock Loads | Non-Clock Loads | FF   | Memory LUTs | RAMB | DSP | GT | MMCM | PLL | Hard IP | Net                                                                                                |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
+| g0        | n/a   | BUFG/O          | None       |        7666 |               0 | 6935 |         715 |    1 |  12 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/processing_system7_0/inst/FCLK_CLK1                                |
+| g1        | n/a   | BUFGCTRL/O      | None       |          87 |               0 |   87 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk    |
+| g9        | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk  |
+| g11       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk |
+| g13       | n/a   | BUFGCTRL/O      | None       |           0 |               1 |    0 |           0 |    0 |   0 |  0 |    0 |   0 |       0 | design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk   |
++-----------+-------+-----------------+------------+-------------+-----------------+------+-------------+------+-----+----+------+-----+---------+----------------------------------------------------------------------------------------------------+
 * Clock Loads column represents cell count of net connects that connect to a clock pin. Internal cell leaf pins are not considered
 ** Non-Clock Loads column represents cell count of non-clock pin loads
 *** Columns FF, LUTRAM, RAMB through 'Hard IP' represents load cell counts
@@ -791,14 +791,14 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/processing_sys
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL } -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1}] -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y0 CLOCKREGION_X1Y0:CLOCKREGION_X1Y0 CLOCKREGION_X1Y1:CLOCKREGION_X1Y1}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_3/inst/clk_out1}] -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y0 CLOCKREGION_X0Y2:CLOCKREGION_X0Y2 CLOCKREGION_X1Y0:CLOCKREGION_X1Y0 CLOCKREGION_X1Y1:CLOCKREGION_X1Y1}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clkout1_buf" located at site "BUFGCTRL_X0Y27"
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL && NAME!=hdmi_clk_OBUF_inst} -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1}] -add {CLOCKREGION_X1Y0:CLOCKREGION_X1Y0}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_2/inst/CLK_CORE_DRP_I/clk_inst/clk_out1}] -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y0}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk_design_1_clk_wiz_0_0_en_clk" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout3_buf_en" located at site "BUFHCE_X0Y2"
@@ -812,7 +812,7 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generati
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL && NAME!=nCLKEN_clk_OBUF_inst} -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk}] -add {CLOCKREGION_X0Y1:CLOCKREGION_X0Y1}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/nCLKEN_clk}] -add {CLOCKREGION_X0Y2:CLOCKREGION_X0Y2}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk_design_1_clk_wiz_0_0_en_clk" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout2_buf_en" located at site "BUFHCE_X0Y1"
@@ -826,7 +826,7 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generati
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL && NAME!=PCLK_clk_OBUF_inst} -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk}] -add {CLOCKREGION_X0Y1:CLOCKREGION_X0Y1}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/PCLK_clk}] -add {CLOCKREGION_X0Y2:CLOCKREGION_X0Y2}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk_design_1_clk_wiz_0_0_en_clk" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout6_buf_en" located at site "BUFHCE_X1Y1"
@@ -840,7 +840,7 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generati
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL } -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk}] -add {CLOCKREGION_X1Y1:CLOCKREGION_X1Y1}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CPUCLK_clk}] -add {CLOCKREGION_X1Y2:CLOCKREGION_X1Y2}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk_design_1_clk_wiz_0_0_en_clk" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout5_buf_en" located at site "BUFHCE_X0Y3"
@@ -854,7 +854,7 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generati
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL } -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk}] -add {CLOCKREGION_X1Y1:CLOCKREGION_X1Y1}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/CLK90_clk}] -add {CLOCKREGION_X1Y2:CLOCKREGION_X1Y2}
 #endgroup
 
 # Clock net "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/BCLK_clk_design_1_clk_wiz_0_0_en_clk" driven by instance "design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/clkout4_buf_en" located at site "BUFHCE_X1Y0"
@@ -875,5 +875,5 @@ resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generati
 #startgroup
 create_pblock {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk}
 add_cells_to_pblock [get_pblocks  {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk}] [get_cells -filter { PRIMITIVE_GROUP != I/O && IS_PRIMITIVE==1 && PRIMITIVE_LEVEL !=INTERNAL } -of_object [get_pins -filter {DIRECTION==IN} -of_objects [get_nets -hierarchical -filter {PARENT=="design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk"}]]]
-resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk}] -add {CLOCKREGION_X0Y1:CLOCKREGION_X0Y1 CLOCKREGION_X0Y2:CLOCKREGION_X0Y2 CLOCKREGION_X1Y1:CLOCKREGION_X1Y1 CLOCKREGION_X1Y2:CLOCKREGION_X1Y2}
+resize_pblock [get_pblocks {CLKAG_design_1_i/processing_av_system/clock_generation/clk_wiz_0/inst/CLK_CORE_DRP_I/clk_inst/AXI_clk}] -add {CLOCKREGION_X0Y1:CLOCKREGION_X0Y1 CLOCKREGION_X0Y2:CLOCKREGION_X0Y2 CLOCKREGION_X1Y2:CLOCKREGION_X1Y2}
 #endgroup

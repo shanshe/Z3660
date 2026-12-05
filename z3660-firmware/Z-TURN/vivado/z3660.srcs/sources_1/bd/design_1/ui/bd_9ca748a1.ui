@@ -40,42 +40,42 @@ preplace inst axis_register_slice_0 -pg 1 -lvl 2 -x 800 -y 560 -defaultsOSRD
 preplace inst i2s_transmitter_0 -pg 1 -lvl 1 -x 250 -y 260 -defaultsOSRD
 preplace inst axi_interconnect_0 -pg 1 -lvl 3 -x 1300 -y 230 -defaultsOSRD
 preplace inst axi_register_slice_1 -pg 1 -lvl 3 -x 1300 -y 830 -defaultsOSRD
-preplace netloc M00_ACLK_1 1 0 3 -10J 600 620J 230 1150
-preplace netloc M00_ARESETN_1 1 2 1 1140 210n
+preplace netloc M00_ACLK_1 1 0 3 -10J 600 620J 230 1140
+preplace netloc M00_ARESETN_1 1 2 1 1130 210n
 preplace netloc aud_mclk_1 1 0 2 50J 110 540J
 preplace netloc aud_mrst_1 1 0 2 60 400 430
 preplace netloc audio_irq_1 1 0 3 70J 610 510J 640 970
 preplace netloc ext_reset_in_1 1 0 2 -30J 920 600J
 preplace netloc hdmi_intn_1 1 0 1 -60J 810n
-preplace netloc i2s_transmitter_0_lrclk_out 1 1 3 430J 160 1030J 60 1480J
+preplace netloc i2s_transmitter_0_lrclk_out 1 1 3 430J 160 1030J 60 1490J
 preplace netloc i2s_transmitter_0_sclk_out 1 1 3 480J 130 1000J 20 NJ
 preplace netloc i2s_transmitter_0_sdata_0_out 1 1 3 490J 150 1010J 40 NJ
 preplace netloc s_axi_ctrl_aclk_1 1 0 2 30 90 610J
 preplace netloc s_axi_ctrl_aresetn_1 1 0 2 0 100 590J
-preplace netloc s_axis_aud_aclk_1 1 0 3 -20 120 510J 240 1160
+preplace netloc s_axis_aud_aclk_1 1 0 3 -20 120 510J 240 1150
 preplace netloc vid_clk_1 1 0 1 -10J 670n
-preplace netloc video_aresetn 1 1 2 610J 710 1010
-preplace netloc video_control_vblank 1 1 3 550J 170 1020J 30 1470J
-preplace netloc video_dout 1 1 3 600J 200 1060J 90 1450J
+preplace netloc video_aresetn 1 1 2 610J 710 1000
+preplace netloc video_control_vblank 1 1 3 550J 170 1020J 30 1480J
+preplace netloc video_dout 1 1 3 600J 200 1060J 90 1460J
 preplace netloc video_hdmi_clk 1 1 3 560J 190 1050J 80 NJ
-preplace netloc video_hdmi_data 1 1 3 580J 220 1080J 110 1440J
-preplace netloc video_hdmi_de 1 1 3 500J 140 990J 10 1490J
-preplace netloc video_hdmi_hs 1 1 3 570J 210 1070J 100 1460
-preplace netloc video_hdmi_vs 1 1 3 520J 180 1040J 70 1490
+preplace netloc video_hdmi_data 1 1 3 580J 220 1080J 110 1450J
+preplace netloc video_hdmi_de 1 1 3 500J 140 990J 10 1500J
+preplace netloc video_hdmi_hs 1 1 3 570J 210 1070J 100 1470
+preplace netloc video_hdmi_vs 1 1 3 520J 180 1040J 70 1500
 preplace netloc video_peripheral_aresetn 1 0 3 70 130 470 250 N
 preplace netloc Conn2 1 0 1 NJ 190
-preplace netloc Conn3 1 3 1 1440 690n
+preplace netloc Conn3 1 3 1 1450 690n
 preplace netloc Conn4 1 0 1 20J 680n
 preplace netloc Conn5 1 0 1 50J 700n
 preplace netloc Conn6 1 0 2 40J 390 530J
 preplace netloc S00_AXI_1 1 2 1 1090 170n
 preplace netloc S_AXI_LITE_overlay_1 1 0 1 10 650n
 preplace netloc audio_formatter_0_m_axis_mm2s 1 1 2 630 260 970
-preplace netloc axi_interconnect_0_M00_AXI 1 3 1 1490 230n
+preplace netloc axi_interconnect_0_M00_AXI 1 3 1 1500 230n
 preplace netloc axi_register_slice_1_M_AXI 1 3 1 N 830
 preplace netloc axis_register_slice_0_M_AXIS 1 0 3 60 80 NJ 80 980
 preplace netloc video_M00_AXI 1 1 2 NJ 670 N
-preplace netloc video_M00_AXI_1 1 1 2 NJ 690 1050
+preplace netloc video_M00_AXI_1 1 1 2 NJ 690 1040
 levelinfo -pg 1 -80 250 800 1300 1550
 pagesize -pg 1 -db -bbox -sgen -270 0 1940 1040
 "

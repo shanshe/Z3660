@@ -1,0 +1,35 @@
+{
+   "ActiveEmotionalView":"Default View",
+   "Default View_ScaleFactor":"1.0",
+   "Default View_TopLeft":"-238,-24",
+   "ExpandedHierarchyInLayout":"",
+   "guistr":"# # String gsaved with Nlview 7.5.8 2022-09-21 7111 VDI=41 GEI=38 GUI=JA:10.0
+#  -string -flagsOSRD
+preplace port S00_AXI -pg 1 -lvl 0 -x -10 -y 70 -defaultsOSRD
+preplace port M00_AXI -pg 1 -lvl 4 -x 790 -y 160 -defaultsOSRD
+preplace port M01_AXI -pg 1 -lvl 4 -x 790 -y 330 -defaultsOSRD
+preplace port port-id_ACLK -pg 1 -lvl 0 -x -10 -y 90 -defaultsOSRD
+preplace port port-id_ARESETN -pg 1 -lvl 0 -x -10 -y 110 -defaultsOSRD
+preplace port port-id_S00_ACLK -pg 1 -lvl 0 -x -10 -y 170 -defaultsOSRD
+preplace port port-id_S00_ARESETN -pg 1 -lvl 0 -x -10 -y 190 -defaultsOSRD
+preplace port port-id_M00_ACLK -pg 1 -lvl 0 -x -10 -y 20 -defaultsOSRD
+preplace port port-id_M00_ARESETN -pg 1 -lvl 0 -x -10 -y 40 -defaultsOSRD
+preplace port port-id_M01_ACLK -pg 1 -lvl 0 -x -10 -y 130 -defaultsOSRD
+preplace port port-id_M01_ARESETN -pg 1 -lvl 0 -x -10 -y 150 -defaultsOSRD
+preplace inst xbar -pg 1 -lvl 2 -x 390 -y 130 -defaultsOSRD
+preplace inst s00_couplers -pg 1 -lvl 1 -x 130 -y 110 -defaultsOSRD
+preplace inst m00_couplers -pg 1 -lvl 3 -x 660 -y 160 -defaultsOSRD
+preplace inst m01_couplers -pg 1 -lvl 3 -x 660 -y 330 -defaultsOSRD
+preplace netloc axi_interconnect_0_ACLK_net 1 0 3 20 10 240 210 540
+preplace netloc axi_interconnect_0_ARESETN_net 1 0 3 10 200 250 220 550
+preplace netloc axi_interconnect_0_to_s00_couplers 1 0 1 NJ 70
+preplace netloc s00_couplers_to_xbar 1 1 1 N 110
+preplace netloc m00_couplers_to_axi_interconnect_0 1 3 1 NJ 160
+preplace netloc xbar_to_m00_couplers 1 2 1 N 120
+preplace netloc m01_couplers_to_axi_interconnect_0 1 3 1 NJ 330
+preplace netloc xbar_to_m01_couplers 1 2 1 530 140n
+levelinfo -pg 1 -10 130 390 660 790
+pagesize -pg 1 -db -bbox -sgen -170 0 900 420
+"
+}
+

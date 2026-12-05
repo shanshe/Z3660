@@ -183,6 +183,102 @@ reg TIP;
   wire [31:0] GPIO_IN;
 //  wire [31:0] GPIO_READ_IN;
   reg [31:0] GPIO_OUT;
+
+  /* ---------------------------------------------------------------------------
+   * CIA-A snoop (read by the ARM as s00[0x24] / s00[0x28]).
+   *
+   * Passively captures the byte the guest reads from the CIA-A serial data
+   * register ($BFEC01 -- where the keyboard byte lands) and from its interrupt
+   * control register ($BFED01). The keyboard is NOT touched: this never gates,
+   * acknowledges or delays the cycle, which keeps going to the CPLD exactly as
+   * before. That is the whole point -- a keypress has to keep reaching the CIA.
+   *
+   * A read's data is only valid at the END of the cycle, so it is latched on every
+   * clock while the access is in flight, and the end-of-cycle condition is the SAME
+   * one the ARM bus-master already uses: all four combinations of nTA/nTEA.
+   *
+   * The byte lane: this is a byte access to an ODD address, so the data is in
+   * D040[15:8]. (The dead "OVL write detection" above read D040[16] -- the even
+   * lane -- and never worked; see the note there and the z3660-rtl-fpga skill.)
+   * --------------------------------------------------------------------------- */
+  reg [31:0] cia_sdr_word;    // s00[0x24]: last D040 seen on a read of $BFEC01 (CIA-A SDR)
+  reg [31:0] cia_icr_word;    // s00[0x28]: last D040 seen on a read of $BFED01 (CIA-A ICR)
+                              //
+                              // NOT in the s01 space on purpose: s01 is addressed with
+                              // only 5 bits (a 32-byte window, 8 registers, all taken), so
+                              // a REG8 there is out of range -- and would need a block
+                              // design change. s00 already indexes with [5:2] and 9..15
+                              // are free.
+  reg        cia_sel;         // which of the two the armed access is for
+  reg        cia_rd_req;      // set by the nTS decode, consumed below
+  reg        cia_sdr_pend;    // a read of $BFEC01 is in flight
+  reg        cia_icr_pend;    // a read of $BFED01 is in flight
+  reg  [15:0] cia_timer;      // how long the SDR capture has been waiting (diagnostic)
+  reg  [31:0] cia_arms;       // diagnostic: how many CIA accesses armed
+  reg  [31:0] cia_wait_clocks;// diagnostic: how long the SDR capture waited
+  reg  [31:0] cia_last_addr;  // diagnostic: A060 as the FPGA saw it at the arm
+
+  /* The ack, in all four combinations -- copied verbatim from ARM_STATE_read2. */
+  wire cia_acked = ((nTA==1'b0 && nTEA==1'b1) ||
+                    (nTA==1'b1 && nTEA==1'b0) ||
+                    (nTA==1'b0 && nTEA==1'b0));
+
+  /* Two INDEPENDENT captures, one per register, and no shared "busy".
+   *
+   * The Amiga's keyboard handler reads the ICR and then the SDR in consecutive
+   * instructions, so the SDR's cycle begins while the ICR's is still finishing. A
+   * single busy flag made the snoop DEAF for the whole ~670 ns of a cycle, so it
+   * always missed the SDR read -- the byte that matters. Measured on hardware: a
+   * trace full of idle polls (which come alone, so they were caught) and key
+   * PRESSES whose RELEASES never appeared, which is impossible in the keyboard
+   * protocol. That is how the dropped reads showed up.
+   *
+   * Independent flags mean a new access never waits for the previous one, so a
+   * two-key hotkey (AMIGA then F10) is finally visible.
+   */
+  always @(posedge m00_axi_aclk) begin
+      if(cia_rd_req==1'b1) begin
+          // One writer per signal: cia_rd_req is driven ONLY by the nTS decode
+          // below (set on a CIA access, cleared on any other cycle). This block
+          // only reads it -- writing it here too would be a second driver.
+          if(cia_sel==1'b1) cia_icr_pend <= 1'b1;
+          else              cia_sdr_pend <= 1'b1;
+          cia_timer <= 16'h0;
+          cia_arms  <= cia_arms + 32'd1;
+      end
+
+      /* Capture in the shape of ARM_STATE_read2 further down: latch D040 on every
+       * clock the transfer is in flight and leave on the ack, so the LAST latch is
+       * the one taken on the clock the slave's data is valid. Capturing AFTER the
+       * ack (what an earlier version did) reads the bus once the slave has taken
+       * its data away.
+       *
+       * The whole word is published, never one byte lane: for these odd addresses
+       * the byte sits in bits [23:16], as the firmware's own macro says --
+       *     #define ps_read_byte(A,T) ((arm_read_amiga_byte(A,T)>>((3-(A&3))*8))&0xFF)
+       * -- and deciding the lane here cost a bitstream. The ARM does the shift.
+       *
+       * The timer is a safety net: a cycle that never acks clears its own flag
+       * instead of sitting on a stale word forever. */
+      if(cia_sdr_pend==1'b1) begin
+          cia_sdr_word <= D040;
+          cia_timer    <= cia_timer + 16'd1;
+          if(cia_acked==1'b1) begin
+              cia_wait_clocks <= {16'h0, cia_timer};
+              cia_sdr_pend    <= 1'b0;
+          end
+          else if(cia_timer==16'hFFFF)
+              cia_sdr_pend <= 1'b0;
+      end
+      if(cia_icr_pend==1'b1) begin
+          cia_icr_word <= D040;
+          if(cia_acked==1'b1)
+              cia_icr_pend <= 1'b0;
+          else if(cia_timer==16'hFFFF)
+              cia_icr_pend <= 1'b0;
+      end
+  end
+  reg [31:0] GPIO_DATA;   // byte-swapped D040 of the last register-zone write, published with GPIO_OUT
 //  reg [31:0] GPIO_ADD;
 localparam GPIO_ADD   = 32'h0;
 
@@ -273,6 +369,7 @@ reg [15:0] autoConfigBaseSCSI = 16'h0000;
 reg enabled_z2 = 1'b1;
 reg [1:0] enabled_z3 = 2'b11;
 reg cpu_ram_enable = 1'b1;
+reg cpu_ram2_enable = 1'b0;
 reg maprom_enable = 1'b1;
 reg mapromext_enable = 1'b1;
 //reg ovl = 1'b1;
@@ -280,7 +377,13 @@ wire AUTOCONFIG_Z2_RANGE = ({A060[31:16]} == {16'h00E8}) && ~shutup_z2 && ~(conf
 wire AUTOCONFIG_Z3_RANGE = ({A060[31:16]} == {16'hFF00}) && ~&shutup_z3[1:0] && ~&({configured_z3[1]|~enabled_z3[1],configured_z3[0]|~enabled_z3[0]});
 wire MAPROMEXT_RANGE = (A060[31:19] == 13'b0000000011110) && mapromext_enable; // 0xF00000
 wire MAPROM_RANGE = (A060[31:19] == 13'b0000000011111) && maprom_enable; // 0xF80000
-wire CPU_RAM_RANGE = (A060[31:27] == 5'b00001) && cpu_ram_enable;
+wire CPU_RAM_RANGE = (A060[31:27] == 5'b00001) && cpu_ram_enable;   // 0x08000000..0x0FFFFFFF
+// Second 128 MB window, straight after the first one (0x10000000..0x17FFFFFF). It has its own
+// enable because that range is Zorro III space on the guest: AmigaOS does not announce it and
+// WHDLoad depends on it NOT being RAM, so whoever turns it on owns the consequences. The rule
+// that keeps it from shadowing the hardwired RTG window (bit 13 = 0 puts the RTG at 0x10000000,
+// see the reset block below) lives in the ARM firmware: the FPGA only obeys the bit.
+wire CPU_RAM2_RANGE = (A060[31:27] == 5'b00010) && cpu_ram2_enable;  // 0x10000000..0x17FFFFFF
 wire FASTRAM_CONFIGURED_RANGE = (A060[31:28] == autoConfigBaseFastRam[15:12]) && configured_z3[0] && ~shutup_z3[0];
 wire RTG_CONFIGURED_RANGE = (A060[31:27] == {autoConfigBaseRTG[15:11]}) && configured_z3[1] && ~shutup_z3[1];
 wire SCSI_CONFIGURED_RANGE = (A060[31:16] == {autoConfigBaseSCSI[15:0]}) && configured_z2 && ~shutup_z2;
@@ -365,8 +468,8 @@ wire write_burst_enabled = GPIO_c[2];
 // -------------------------------------------------------------------------------------------------------
 // | 15 |   14    |   13-12    | 11 | 10 |   9-8     |    7      |   6-5-4    |   3    |  2-1  |    0    |
 // -------------------------------------------------------------------------------------------------------
-// |    | ZORRO 2 |  RTG-RAM   |    |    |    EN     | MAPROMEXT |     TS     | MAPROM |  W-R  | CPU RAM |
-// |    |AUTOC. EN| AUTOC. EN  |    |    | CONDITION |   ENABLE  |  CONDITION | ENABLE | BURST | ENABLE  |
+// |CPU2| ZORRO 2 |  RTG-RAM   |    |    |    EN     | MAPROMEXT |     TS     | MAPROM |  W-R  | CPU RAM |
+// |RAM |AUTOC. EN| AUTOC. EN  |    |    | CONDITION |   ENABLE  |  CONDITION | ENABLE | BURST | ENABLE  |
 // -------------------------------------------------------------------------------------------------------
 
 always @(posedge m00_axi_aclk) begin
@@ -405,6 +508,7 @@ always @(posedge m00_axi_aclk) begin
         enabled_z2       <= GPIO_s[14];
         enabled_z3[0]    <= GPIO_s[12];
         cpu_ram_enable   <= GPIO_s[0];
+        cpu_ram2_enable  <= GPIO_s[15];
         maprom_enable    <= GPIO_s[3];
         mapromext_enable <= GPIO_s[7];
 //        ovl<=1'b1;
@@ -422,7 +526,7 @@ always @(posedge m00_axi_aclk) begin
                 nTS_FPGA <= 1'b1;
                 if (TScondition==1'b1) begin
                     GPIO_c<=GPIO_s;
-                    if (CPU_RAM_RANGE==1'b1 ) begin                 // CPU-RAM  128Mb
+                    if (CPU_RAM_RANGE==1'b1 || CPU_RAM2_RANGE==1'b1) begin // CPU-RAM 128Mb / +128Mb
                         CPURAM_start_cycle<=1;
                     end
                     else if (MAPROM_RANGE==1'b1) begin             // MAPROM   512kb
@@ -448,11 +552,28 @@ always @(posedge m00_axi_aclk) begin
                     end
                     else begin
                     //  OVL write detection is not working...
+                    //  Lo que fallaba era la via del byte: una direccion IMPAR pone su
+                    //  dato en D040[15:8], asi que OVL ($BFE001, bit 1) es D040[9] y no
+                    //  D040[16]. Ver la nota del snoop del CIA, mas arriba.
 //                        if(A060[31:0]==32'h00BFE001
 //                        && SIZ40[1:0]==2'b01 
 //                        && R_W040==0) begin // CIA byte write
 //                            ovl<=D040[16];
 //                        end
+                        /* Arm the CIA-A snoop. Passive: the cycle is NOT touched here,
+                         * nTS_FPGA still goes low below, so it reaches the CPLD and the
+                         * keypress keeps arriving at the CIA. */
+                        /* nTS_out==1'b1 means the FPGA is NOT driving nTS: the cycle is
+                         * the guest's. Cheap hygiene -- the counter showed the ARM masters
+                         * almost nothing (arm_master_reads=2) once its polling was gated. */
+                        if(nTS_out==1'b1 && SIZ40[1:0]==2'b01 && R_W040==1'b1 &&
+                           (A060[31:0]==32'h00BFEC01 || A060[31:0]==32'h00BFED01)) begin
+                            cia_sel    <= A060[1];      // 0 = SDR, 1 = ICR
+                            cia_rd_req <= 1'b1;         // the snoop block watches it
+                            cia_last_addr <= A060[31:0];// sampled HERE, while A060 is valid
+                        end
+                        else
+                            cia_rd_req <= 1'b0;         // sole driver of this signal
                         // address is not used by FPGA code, so send TS to CPLD
                         nTS_FPGA <= 1'b0;
                         nTS_state <= nTS_TS0;
@@ -714,6 +835,9 @@ always @(posedge m00_axi_aclk) begin
                             wait_finish_ARM_cycle<=1;
                             m00_axi_awaddr[31:0] <= {RTG_RAM_DDR_OFFSET[31:27],A060[26:2],2'b00};
                             GPIO_OUT[31:0] <= {1'b1,1'b0,SIZ40[1:0],7'h00,A060[20:0]};
+                            // Publish the written value with the event, so the ARM never has to
+                            // re-read it from DDR (the AXI write is not visible yet at this point).
+                            GPIO_DATA[31:0] <= {D040[7:0],D040[15:8],D040[23:16],D040[31:24]}; // BS
                             nTBI<=1'b1;
                             m00_axi_awlen <= 'h0;
                             m00_axi_awburst <= 'h0;
@@ -1322,7 +1446,6 @@ end
   reg [31:0] s01_slv_reg1;
   reg [31:0] s01_slv_reg2;
   reg [31:0] s01_slv_reg3;
-  reg [31:0] s01_slv_reg4;
   reg [31:0] s01_slv_reg5;
   wire       s01_slv_reg_rden;
   wire       s01_slv_reg_wren;
@@ -1439,7 +1562,6 @@ end
           s01_slv_reg1 <= 0;
           s01_slv_reg2 <= 0;
           s01_slv_reg3 <= 0;
-          s01_slv_reg4 <= 0;
           s01_slv_reg5 <= 0;
         end
       else begin
@@ -1450,14 +1572,13 @@ end
               3'h1: s01_slv_reg1 <= S01_AXI_WDATA; // GPIO_OUT
               3'h2: s01_slv_reg2 <= S01_AXI_WDATA; // BP TIME ON
               3'h3: s01_slv_reg3 <= S01_AXI_WDATA; // BP TIME OFF
-              3'h4: s01_slv_reg4 <= S01_AXI_WDATA; // 
+              3'h4: ; // REG4 is read-only (GPIO_DATA, published by the FPGA)
               3'h5: s01_slv_reg5 <= S01_AXI_WDATA; // GPIO_READ_IN
               default : begin
                 s01_slv_reg0 <= s01_slv_reg0;
                 s01_slv_reg1 <= s01_slv_reg1;
                 s01_slv_reg2 <= s01_slv_reg2;
                 s01_slv_reg3 <= s01_slv_reg3;
-                s01_slv_reg4 <= s01_slv_reg4;
                 s01_slv_reg5 <= s01_slv_reg5;
               end
             endcase
@@ -1587,12 +1708,13 @@ end
   assign s01_slv_reg_rden = s01_axi_arready & S01_AXI_ARVALID & ~s01_axi_rvalid;
   always @(*)
   begin
-      case (s01_axi_araddr[4:2])
+      case (s01_axi_araddr[4:2])   // 5 bits only: the BD maps a 32-byte window (= 8
+                                  // registers). There is NO room for a REG8 here.
         3'h0 : s01_reg_data_out <= GPIO_IN;
         3'h1 : s01_reg_data_out <= GPIO_OUT;
         3'h2 : s01_reg_data_out <= GPIO_VERS;
         3'h3 : s01_reg_data_out <= s01_slv_reg3;
-        3'h4 : s01_reg_data_out <= s01_slv_reg4;
+        3'h4 : s01_reg_data_out <= GPIO_DATA;   // written value of the last register-zone write
         3'h5 : s01_reg_data_out <= s01_slv_reg5;//GPIO_READ_IN;
         3'h6 : s01_reg_data_out <= {30'b0,clk90_detected,cpuclk_detected};
         3'h7 : s01_reg_data_out <= GPIO_ADD;  // debug 060 address bus
@@ -1779,6 +1901,40 @@ localparam ARM_STATE_read3 = 4'd11;
 
 reg [3:0] ARM_state=ARM_STATE_idle;
 
+/* ---- Minimum strobe width, measured in the CPLD's own clock -------------------------------------------
+   nTS_FPGA_out = nTS_out & nTS_FPGA goes to the CPLD, and the CPLD samples it with CLK060 (its pin P30),
+   which is PCLK_clk - the very signal that reaches this module. A pulse shorter than one CPLD clock can
+   be missed outright, so the strobe is held for ARM_TS_MIN periods of PCLK_clk before it is allowed to
+   rise, and only then does the ack decide the END of the cycle.
+
+   Counting PCLK periods instead of AXI clocks is the point: the firmware programs PCLK from
+   timings.txt and, when the 68k is emulated, multiplies its divider by emu_div=2 (config_clk.c), so a
+   fixed number of AXI clocks is a different width for every user setting. In periods it is the same
+   width whatever PCLK is: 8 periods = 133 ns at 60 MHz, 160 ns at 50 MHz, 44 ns at 180 MHz.
+
+   WHY 8 AND NOT 3: the piece that actually samples nTS is not CLK060 but BCLK_clk, which the board
+   wires to the CPLD's CPLDCLK pin and which clocks BUSCON - the FSM that drives nTA/nTEA. BCLK is
+   either 25 MHz or PCLK/4, i.e. 25-30 MHz, so its period is 33-40 ns. A strobe of 3 PCLK periods
+   (50 ns at CLK060=60 MHz) spans only 1.5 BCLK periods: the CPLD then sees one or two edges of nTS,
+   and when one of them lands on the strobe's own transition the cycle is sampled as present or
+   absent depending on sub-nanosecond phase - which is precisely the "a bit is wrong now and then,
+   never the same bit, and moving the phase changes the rate" symptom, including its drift with
+   temperature. 8 periods span 3.6-4.3 BCLK periods, so several edges see a settled strobe and the
+   result stops depending on phase.
+
+   For reference, the width this replaced: the old read0/read1 pair waited one full period of the
+   slowest term of ENcondition (nCLKEN at 40 MHz in EMU, 25 ns) plus one AXI clock, i.e. about 1.8 PCLK
+   periods at PCLK=120 in EMU - barely two, which is why that was marginal. */
+localparam [3:0] ARM_TS_MIN = 4'd8;
+
+reg [3:0] arm_ts_cnt = 4'd0;
+reg       pclk_d = 1'b0;
+
+/* Rising edge of PCLK_clk seen from the AXI domain. The two clocks are not in a fixed ratio (60 MHz
+   against 200 MHz in EMU), so the count can slip by one AXI clock either way: that is fine, the
+   requirement is "at least N periods", not an exact nanosecond width. */
+wire pclk_rise = PCLK_clk & ~pclk_d;
+
   always @( posedge S00_AXI_ACLK ) begin
       if ( S00_AXI_ARESETN == 1'b0 ) begin
           s00_slv_reg0 <= 0;
@@ -1790,7 +1946,9 @@ reg [3:0] ARM_state=ARM_STATE_idle;
           s00_slv_reg6 <= 0;
           s00_slv_reg7 <= 0;
           s00_slv_reg8 <= 0;
+          pclk_d <= 1'b0;
       end else begin
+          pclk_d <= PCLK_clk;      /* for pclk_rise: the strobe width is counted in PCLK periods */
           if (s00_slv_reg_wren) begin
               if(s00_axi_awaddr[27:26]==2'b00) begin
                   case ( s00_axi_awaddr[5:2] )
@@ -1865,6 +2023,7 @@ assign arm_cycle_finished = ARM_state == ARM_STATE_waiting_command;
             case (ARM_state)
                 ARM_STATE_idle: begin
                     nTS_out <= 1'b1;
+                    arm_ts_cnt <= 4'd0;
                     if (ARM_BG==1'b1) begin
                         ARM_state<= ARM_STATE_waiting_command;
                     end
@@ -1891,48 +2050,78 @@ assign arm_cycle_finished = ARM_state == ARM_STATE_waiting_command;
                     end
                 end
                 ARM_STATE_read: begin
+                    /* ARM_state does NOT wait for ENcondition. ENcondition is the enable that lines
+                       the FPGA bus-master up with the 68k's own clock (nCLKEN/PCLK), and there is no
+                       68k clock to line up with when the 68k is emulated: the guest is software and
+                       the only thing the CPLD needs is a strobe whose length it can predict. Waiting
+                       for it here made every state last a variable number of AXI clocks, so nTS_out
+                       (nTS_FPGA_out = nTS_out & nTS_FPGA) had a different width in every cycle -
+                       which is what the CPLD sees when it samples the data.
+
+                       read1 is kept as a settle state, and it is NOT the old one: it does not look
+                       at ENcondition, it lasts exactly one clock and its job is to give the command
+                       pipeline time to drain. Jumping straight from read to read2 made the whole
+                       cycle short enough that the ARM queued commands faster than the FSM retired
+                       them, and wait_pipe_empty() then timed out on every access (measured: the
+                       firmware logged "wait_pipe_empty timeout (00000011)" in a loop and the machine
+                       crawled). The strobe stays low across read/read1/read2, and the minimum width
+                       is still counted in PCLK periods in read2. */
                     TIP <= 1'b1;
                     s00_out_reg5 <= 32'h0;
                     nTS_out <= 1'b0;
-                    if(ENcondition==1'b1)
-//                        ARM_state <= ARM_STATE_read1;
-                    ARM_state <= ARM_STATE_read0;
-                end
-                ARM_STATE_read0: begin
-                    TIP <= 1'b1;
-                    s00_out_reg5 <= 32'h0;
-                    nTS_out <= 1'b0;
-                    if(ENcondition==1'b0)
-                        ARM_state <= ARM_STATE_read1;
+                    arm_ts_cnt <= 4'd0;
+                    ARM_state <= ARM_STATE_read1;
                 end
                 ARM_STATE_read1: begin
                     TIP <= 1'b1;
                     s00_out_reg5 <= 32'h0;
                     nTS_out <= 1'b0;
-                    if(ENcondition==1'b1)
-                        ARM_state <= ARM_STATE_read2;
+                    ARM_state <= ARM_STATE_read2;
                 end
                 ARM_STATE_read2: begin
                     TIP <= 1'b1;
-                    nTS_out <= 1'b1;
-                    s00_out_reg7 <= D040;
-                    if(nTA==1'b0 && nTEA==1'b1) begin
+                    /* The guest-facing rule for a read: nTS stays LOW until the slave has answered,
+                       and D040 is only latched in the clock the answer is already there. Pulling
+                       nTS up and latching in the same clock as the ack check (what this did) samples
+                       the bus while the slave is releasing it, and every data line returns to rest
+                       with a slightly different delay - which shows up as a couple of adjacent data
+                       bits that are wrong some of the time and never the same ones.
+
+                       The ack only counts once the strobe has been low for ARM_TS_MIN clocks: before
+                       that the CPLD has not necessarily seen it at all, so an early ack must not
+                       shorten the pulse. */
+                    if (arm_ts_cnt < ARM_TS_MIN) begin
+                        if (pclk_rise)
+                            arm_ts_cnt <= arm_ts_cnt + 4'd1;
+                        nTS_out <= 1'b0;
+                        s00_out_reg5 <= 32'h0;
+                        ARM_state <= ARM_STATE_read2;
+                    end
+                    else if(nTA==1'b0 && nTEA==1'b1) begin
+                        s00_out_reg7 <= D040;
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h1;  // read cycle finished
                         ARM_state <= ARM_STATE_read3;
                     end
                     else if(nTA==1'b1 && nTEA==1'b0) begin
+                        s00_out_reg7 <= D040;
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h2;  // read cycle finished
                         ARM_state <= ARM_STATE_read3;
                     end
                     else if(nTA==1'b0 && nTEA==1'b0) begin
+                        s00_out_reg7 <= D040;
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h3;  // read cycle finished
                         ARM_state <= ARM_STATE_read3;
                     end
                     else begin
+                        nTS_out <= 1'b0;        // keep waiting WITH the strobe down
                         s00_out_reg5 <= 32'h0;
                         ARM_state <= ARM_STATE_read2;
                     end
                     if(FORCE_EXIT_COMMAND==1'b1) begin
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h3;  // read cycle finished
                         ARM_state <= ARM_STATE_read3;
                     end
@@ -1945,47 +2134,59 @@ assign arm_cycle_finished = ARM_state == ARM_STATE_waiting_command;
                         ARM_state <= ARM_STATE_idle;
                 end
                 ARM_STATE_write: begin
+                    /* Same as the read side: no ENcondition here, see the comment in ARM_STATE_read.
+                       write1 is a one-clock settle state for the command pipeline, not the old
+                       ENcondition wait. */
                     TIP <= 1'b1;
                     s00_out_reg5 <= 32'h80000000;
                     nTS_out <= 1'b0;
-                     if(ENcondition==1'b1)
-//                        ARM_state <= ARM_STATE_write1;
-                    ARM_state <= ARM_STATE_write0;
-                end
-                ARM_STATE_write0: begin
-                    TIP <= 1'b1;
-                    s00_out_reg5 <= 32'h80000000;
-                    nTS_out <= 1'b0;
-                     if(ENcondition==1'b0)
-                        ARM_state <= ARM_STATE_write1;
+                    arm_ts_cnt <= 4'd0;
+                    ARM_state <= ARM_STATE_write1;
                 end
                 ARM_STATE_write1: begin
                     TIP <= 1'b1;
                     s00_out_reg5 <= 32'h80000000;
                     nTS_out <= 1'b0;
-                    if(ENcondition==1'b1)
-                        ARM_state <= ARM_STATE_write2;
+                    ARM_state <= ARM_STATE_write2;
                 end
                 ARM_STATE_write2: begin
+                    /* TIP must stay set while the slave is still looking at the data: D040 is only
+                       driven by D040_out while TIP is 1 (see the assign above), so letting TIP fall
+                       here released the write data mid-cycle and the slave captured whatever the bus
+                       settled to. The address and the strobe are already out; only the data was
+                       being dropped early.
+                       Same minimum width as the read side: no ack is allowed to shorten the strobe
+                       below ARM_TS_MIN periods of PCLK_clk. */
                     TIP <= 1'b1;
-                    nTS_out <= 1'b1;
-                    if(nTA==1'b0 && nTEA==1'b1) begin
+                    if (arm_ts_cnt < ARM_TS_MIN) begin
+                        if (pclk_rise)
+                            arm_ts_cnt <= arm_ts_cnt + 4'd1;
+                        nTS_out <= 1'b0;
+                        s00_out_reg5 <= 32'h80000000;
+                        ARM_state <= ARM_STATE_write2;
+                    end
+                    else if(nTA==1'b0 && nTEA==1'b1) begin
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h80000001; // write cycle finished
                         ARM_state <= ARM_STATE_write3;
                     end
                     else if(nTA==1'b1 && nTEA==1'b0) begin
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h80000002; // write cycle finished
                         ARM_state <= ARM_STATE_write3;
                     end
                     else if(nTA==1'b0 && nTEA==1'b0) begin
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h80000003; // write cycle finished
                         ARM_state <= ARM_STATE_write3;
                     end
                     else begin
+                        nTS_out <= 1'b0;          // keep waiting WITH the strobe down
                         s00_out_reg5 <= 32'h80000000;
                         ARM_state  <= ARM_STATE_write2;
                     end
                     if(FORCE_EXIT_COMMAND==1'b1) begin
+                        nTS_out <= 1'b1;
                         s00_out_reg5 <= 32'h80000003; // write cycle finished
                         ARM_state <= ARM_STATE_idle;
                     end
@@ -2120,6 +2321,11 @@ assign arm_cycle_finished = ARM_state == ARM_STATE_waiting_command;
         4'h6 : s00_reg_data_out <= s00_slv_reg6;
         4'h7 : s00_reg_data_out <= s00_out_reg7;
         4'h8 : s00_reg_data_out <= s00_slv_reg8;
+        4'h9 : s00_reg_data_out <= cia_sdr_word;   // D040 at the ack of a $BFEC01 read
+        4'hA : s00_reg_data_out <= cia_icr_word;   // D040 at the ack of a $BFED01 read
+        4'hB : s00_reg_data_out <= cia_wait_clocks; // diagnostic: clocks from arm to cycle end
+        4'hC : s00_reg_data_out <= cia_last_addr;   // diagnostic: A060 at the arm
+        4'hD : s00_reg_data_out <= cia_arms;        // diagnostic: how many accesses armed
         default: s00_reg_data_out <= 'h0;
       endcase
   end
