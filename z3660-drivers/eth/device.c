@@ -148,15 +148,15 @@ SAVEDS struct Device *DevInit(ASMR(d0) DEVBASEP ASMREG(d0),
 	db->db_Flags = 0;
 
 	ok = 0;
-	if ((DOSBase = OpenLibrary("dos.library", 36))) {
-		if ((UtilityBase = OpenLibrary("utility.library", 37))) {
+	if ((DOSBase = (struct DosLibrary *)OpenLibrary((CONST_STRPTR)"dos.library", 36))) {
+		if ((UtilityBase = OpenLibrary((CONST_STRPTR)"utility.library", 37))) {
 			ok = 0;
 
 			struct ConfigDev *cd = NULL;
 			//USHORT fwrev = 0;
 
 			if ((ExpansionBase =
-			     OpenLibrary("expansion.library", 0))) {
+			     OpenLibrary((CONST_STRPTR)"expansion.library", 0))) {
 				// Find Z2 or Z3 model of Z3660
 				if ((cd =
 				     (struct ConfigDev *)FindConfigDev(cd,
@@ -164,7 +164,7 @@ SAVEDS struct Device *DevInit(ASMR(d0) DEVBASEP ASMREG(d0),
 								       0x1))) {
 					D(("Z3660Net: Z3660 found.\n"));
 					ZZ3660_REGS = (ULONG) cd->cd_BoardAddr;
-/* Configuracion of MAC address is now part of ARM side
+/* Configuration of MAC address is now part of ARM side
 					// Thanks to https://grandcentrix.team
 					// 68:82:F2
 					// Commodore International
@@ -220,12 +220,12 @@ SAVEDS struct Device *DevInit(ASMR(d0) DEVBASEP ASMREG(d0),
 			}
 
 			if (!ok) {
-				CloseLibrary(DOSBase);
+				CloseLibrary((struct Library *)DOSBase);
 				CloseLibrary(UtilityBase);
 			}
 		} else {
 			D(("Z3660Net: Could not open utility.library.\n"));
-			CloseLibrary(DOSBase);
+			CloseLibrary((struct Library *)DOSBase);
 		}
 	} else {
 		D(("Z3660Net: Could not open dos.library.\n"));
@@ -250,6 +250,7 @@ SAVEDS LONG DevOpen(
 	ASMR(d1) ULONG flags ASMREG(d1),
 	ASMR(a6) DEVBASEP ASMREG(a6))
 {
+	(void)flags;
 	LONG ok = 0, ret = IOERR_OPENFAIL;
 	struct BufferManagement *bm;
 
@@ -303,7 +304,7 @@ SAVEDS LONG DevOpen(
 							db->db_interrupt-> is_Node.ln_Pri = -60;
 							db->db_interrupt-> is_Node.ln_Name = "Z3660Net";
 							db->db_interrupt-> is_Data = (APTR) db;
-							db->db_interrupt-> is_Code = dev_isr;
+							db->db_interrupt-> is_Code = (void (*)())dev_isr;
 
 							Disable();
 							AddIntServer((db->db_Flags & DEVF_INT2MODE) ? INTB_PORTS : INTB_EXTER, db->db_interrupt);
@@ -425,7 +426,7 @@ SAVEDS BPTR DevExpunge(ASMR(a6) DEVBASEP ASMREG(a6))
 	D(("Z3660Net: Remove Device Node...\n"));
 	Remove((struct Node *)db);
 
-	CloseLibrary(DOSBase);
+	CloseLibrary((struct Library *)DOSBase);
 	CloseLibrary(UtilityBase);
 	FreeMem(((BYTE *) db) - db->db_Lib.lib_NegSize,
 		(ULONG) (db->db_Lib.lib_PosSize + db->db_Lib.lib_NegSize));
@@ -436,6 +437,8 @@ SAVEDS BPTR DevExpunge(ASMR(a6) DEVBASEP ASMREG(a6))
 struct Device *TimerBase;
 static void set_last_start()
 {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
 	struct {
 		void *db_SysBase;
 	} *db = (void *)0x4;
@@ -443,15 +446,16 @@ static void set_last_start()
 	memset(&req, 0, sizeof(req));
 	req.io_Message.mn_Length = sizeof(req);
 
-	if (OpenDevice(TIMERNAME, UNIT_MICROHZ, &req, 0) == 0) {
+	if (OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_MICROHZ, &req, 0) == 0) {
 		TimerBase = req.io_Device;
 		GetSysTime(&global_stats.LastStart);
 		CloseDevice(&req);
 	}
+#pragma GCC diagnostic pop
 }
 
 ULONG read_frame(struct IOSana2Req *req, volatile UBYTE * frame);
-ULONG write_frame(struct IOSana2Req *req, UBYTE * frame);
+ULONG write_frame(struct IOSana2Req *req, DEVBASEP, UBYTE * frame);
 
 SAVEDS VOID DevBeginIO(ASMR(a1)
 			 struct IOSana2Req *ioreq ASMREG(a1),
@@ -486,17 +490,17 @@ SAVEDS VOID DevBeginIO(ASMR(a1)
 		break;
 	case S2_BROADCAST:
 		/* set broadcast addr: ff:ff:ff:ff:ff:ff */
-		if (ioreq->ios2_DstAddr) {
+//		if (ioreq->ios2_DstAddr) { // <---- always true
 			memset(ioreq->ios2_DstAddr, 0xff, HW_ADDRFIELDSIZE);
-		} else {
-			D(("bcast: invalid dst addr\n"));
-		}
+//		} else {
+//			D(("bcast: invalid dst addr\n"));
+//		}
 		/* fall through */
 	case CMD_WRITE:{
 //    ULONG res = write_frame(ioreq, (UBYTE*)(ZZ3660_REGS+REG_ZZ_TX_BUFF));
 			D(("write_frame: ZZ3660_REGS+TX_FRAME_ADDRESS = 0x%lx\n",
 			   ZZ3660_REGS + TX_FRAME_ADDRESS));
-			ULONG res = write_frame(ioreq, (UBYTE *) (ZZ3660_REGS + TX_FRAME_ADDRESS));
+			ULONG res = write_frame(ioreq, db, (UBYTE *) (ZZ3660_REGS + TX_FRAME_ADDRESS));
 			if (res != 0) {
 				ioreq->ios2_Req.io_Error = S2ERR_NO_RESOURCES;
 				ioreq->ios2_WireError = S2WERR_GENERIC_ERROR;
@@ -622,7 +626,7 @@ ULONG get_frame_serial(volatile UBYTE *frame)
 ULONG read_frame(struct IOSana2Req *req, volatile UBYTE *frame)
 {
 	ULONG datasize;
-	BYTE *frame_ptr;
+	UBYTE *frame_ptr;
 	BOOL broadcast;
 	ULONG err = 0;
 	struct BufferManagement *bm;
@@ -690,7 +694,7 @@ ULONG read_frame(struct IOSana2Req *req, volatile UBYTE *frame)
 	return err;
 }
 
-ULONG write_frame(struct IOSana2Req *req, UBYTE *frame)
+ULONG write_frame(struct IOSana2Req *req, DEVBASEP, UBYTE *frame)
 {
 	ULONG rc = 0;
 	struct BufferManagement *bm;
@@ -698,6 +702,7 @@ ULONG write_frame(struct IOSana2Req *req, UBYTE *frame)
 #ifdef DEBUG
 	UBYTE *fram = frame;
 #endif
+	APTR txbase = (APTR)frame;
 
 	if (req->ios2_Req.io_Flags & SANA2IOF_RAW) {
 		sz = req->ios2_DataLength;
@@ -730,6 +735,10 @@ ULONG write_frame(struct IOSana2Req *req, UBYTE *frame)
 			rc = 1;	// FIXME error code
 			//D(("tx copybuf err\n"));
 		} else {
+			/* 060↔ARM cache coherency: the 060 copied the frame to the TX buffer.
+			 * Write-back to DRAM so the ARM reads the fresh bytes. */
+			CacheClearE(txbase, (ULONG)sz, CACRF_ClearD);
+
 			// buffer was copied to Z3660, send it
 			volatile ULONG *reg =
 			    (volatile ULONG *)(ZZ3660_REGS + REG_ZZ_ETH_TX);
@@ -755,6 +764,8 @@ SAVEDS void frame_proc()
 	struct ProcInit *init;
 
 	{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
 		struct {
 			void *db_SysBase;
 		} *db = (void *)0x4;
@@ -764,6 +775,7 @@ SAVEDS void frame_proc()
 		D(("Z3660Net: WaitPort()\n"));
 		WaitPort(&proc->pr_MsgPort);
 		init = (struct ProcInit *)GetMsg(&proc->pr_MsgPort);
+#pragma GCC diagnostic pop
 	}
 
 	struct devbase *db = init->db;
@@ -800,6 +812,12 @@ SAVEDS void frame_proc()
 		D(("address_of_rx_buff: 0x%lx\n", ZZ3660_REGS + address_of_rx_buff));
 
 		volatile UBYTE *frm =(volatile UBYTE *)(ZZ3660_REGS + address_of_rx_buff);
+
+		/* 060↔ARM cache coherency: the ARM wrote the frame in the RX buffer
+		 * zone. Invalidate the 060 data cache before reading, to not use stale
+		 * lines that the ARM updated. */
+		CacheClearE((APTR)frm, 1518, CACRF_ClearI | CACRF_ClearD);
+
 		ULONG serial = get_frame_serial(frm);
 
 		//D(("FTI %ld\n", serial));

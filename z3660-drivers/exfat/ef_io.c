@@ -55,22 +55,25 @@ struct exFAT_Device *exfat_open(int *err)
 	*/
 
 	if (bs != BLOCKSIZE) {
-		exfat_error("Invalid SectorSize of %lu, must be %d", bs, BLOCKSIZE);
+		exfat_error("Invalid SectorSize of %" PRIu32 ", must be %" PRId16 "", bs, BLOCKSIZE);
 		*err = -ERROR_BAD_NUMBER;
 		return NULL;
 	}
 #ifndef __MORPHOS__
-	if (last <= first) {
+	/* HighCyl=0 in the mount file means the partition size is unset, so we
+	 * cannot validate last here. It is resolved later from the real disk
+	 * size (g_DiskSize) after SCSI_Query. */
+	if (last <= first && last != 0) {
 		char message[100];
-		sprintf(message,"bs= %ld, last= %lld, first %lld\n", bs, last, first);
+		sprintf(message,"bs= %" PRId32 ", last= %" PRId64 ", first %lld\n", bs, last, first);
 		exfat_error(message);
 		Pop(LF, message);
 		*err = -ERROR_OBJECT_TOO_LARGE;
 		return NULL;
 	}
-	if (last - first + 1 > DISKSIZE_LIMIT_OS3) {
+	if (last != 0 && last - first + 1 > DISKSIZE_LIMIT_OS3) {
 		char message[100];
-		sprintf(message,"bs= %ld, last= %lld, first %lld\n", bs, last, first);
+		sprintf(message,"bs= %" PRId32 ", last= %" PRId64 ", first %" PRId64 "\n", bs, last, first);
 		exfat_error(message);
 		Pop(LF, message);
 		*err = -ERROR_OBJECT_TOO_LARGE;
@@ -101,18 +104,26 @@ struct exFAT_Device *exfat_open(int *err)
 					{
 						if (SCSI_Query(dev->ed_IO) == 0)
 						{
+							if (last == 0) {
+								/* HighCyl=0 in the mount file: the partition size is
+								 * unset, so take it from the real disk size reported
+								 * by the device (g_DiskSize is in blocks). */
+								dev->ed_Last = global->g_DiskSize - 1;
+								dev->ed_Size = (dev->ed_Last - dev->ed_First + 1) << BLOCKSIZE_SHIFT;
+								return dev;
+							}
 							if (last < global->g_DiskSize)
 								return dev;
 							else {
 								char message[100];
-								sprintf(message,"Last block %llu out of disk at %s:%lu", last, device, unit);
+								sprintf(message,"Last block %llu out of disk at %s:%" PRIu32 "", last, device, unit);
 								exfat_error(message);
 								Pop(LF, message);
 								*err = -ERROR_OBJECT_TOO_LARGE;							
 							} 
 						} else {
 							char message[100];
-							sprintf(message,"SCSI-query failed at %s:%lu", device, unit);
+							sprintf(message,"SCSI-query failed at %s:%" PRIu32 "", device, unit);
 							exfat_error(message);
 							Pop(LF, message);
 						*err = -ERROR_DEVICE_NOT_MOUNTED;
@@ -120,7 +131,7 @@ struct exFAT_Device *exfat_open(int *err)
 						CloseDevice((struct IORequest *)dev->ed_IO);
 					} else {
 						char message[100];
-						sprintf(message,"Can't open %s:%lu", device, unit);
+						sprintf(message,"Can't open %s:%" PRIu32 "", device, unit);
 						exfat_error(message);
 						*err = -ERROR_DEVICE_NOT_MOUNTED;
 					}
@@ -373,7 +384,7 @@ LONG exfat_generic_pread(const struct exFAT *ef, struct exFAT_Node *node, void *
 	cluster = exfat_advance_cluster(ef, node, offset / CLUSTER_SIZE(*ef->ef_SB));
 	if (CLUSTER_INVALID(cluster))
 	{
-		exfat_error("invalid cluster 0x%lx while reading", cluster);
+		exfat_error("invalid cluster 0x%" PRIx32 " while reading", cluster);
 		return -1;
 	}
 
@@ -383,7 +394,7 @@ LONG exfat_generic_pread(const struct exFAT *ef, struct exFAT_Node *node, void *
 	{
 		if (CLUSTER_INVALID(cluster))
 		{
-			exfat_error("invalid cluster 0x%lx while reading", cluster);
+			exfat_error("invalid cluster 0x%" PRIx32 " while reading", cluster);
 			return -1;
 		}
 		lsize = MIN(CLUSTER_SIZE(*ef->ef_SB) - loffset, remainder);
@@ -416,7 +427,7 @@ LONG exfat_generic_pwrite(struct exFAT *ef, struct exFAT_Node *node, const void 
 	cluster = exfat_advance_cluster(ef, node, offset / CLUSTER_SIZE(*ef->ef_SB));
 	if (CLUSTER_INVALID(cluster))
 	{
-		exfat_error("invalid cluster 0x%lx while writing", cluster);
+		exfat_error("invalid cluster 0x%" PRIx32 " while writing", cluster);
 		return -1;
 	}
 
@@ -426,7 +437,7 @@ LONG exfat_generic_pwrite(struct exFAT *ef, struct exFAT_Node *node, const void 
 	{
 		if (CLUSTER_INVALID(cluster))
 		{
-			exfat_error("invalid cluster 0x%lx while writing", cluster);
+			exfat_error("invalid cluster 0x%" PRIx32 " while writing", cluster);
 			return -1;
 		}
 		lsize = MIN(CLUSTER_SIZE(*ef->ef_SB) - loffset, remainder);

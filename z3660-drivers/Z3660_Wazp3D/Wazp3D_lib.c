@@ -134,10 +134,8 @@ void WAZP3D_Expunge();
 /*    SegList pointer definition    */
 #if defined(_AROS)
     typedef struct SegList * SEGLISTPTR;
-#elif defined(__VBCC__)
-    typedef APTR SEGLISTPTR;
 #else
-    typedef BPTR SEGLISTPTR;
+    typedef APTR SEGLISTPTR;
 #endif
 /*======================================================================================*/
 /*    library base private structure. The official one does not contain all the private fields! */

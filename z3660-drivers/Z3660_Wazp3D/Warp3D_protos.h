@@ -19,7 +19,11 @@
 #include <exex/types.h>
 #endif
 #ifndef _WARP3D_WARP3D_H
+#if defined(__Z3660__)
+#include <warp3d/Warp3D.h>
+#else
 #include <Warp3D/Warp3D.h>
+#endif
 #endif
 #ifndef GRAPHICS_GFX_H
 #include <graphics/gfx.h>

@@ -40,42 +40,42 @@
 enum zz_reg_offsets {
    REG_ZZ_MODE           = 0x100,
    REG_ZZ_CONFIG         = 0x104,
-   REG_ZZ_SPRITE_X       = 0x108,
-   REG_ZZ_SPRITE_Y       = 0x10C,
+//   REG_ZZ_SPRITE_X       = 0x108,
+//   REG_ZZ_SPRITE_Y       = 0x10C,
 
-   REG_ZZ_X1             = 0x110,
-   REG_ZZ_Y1             = 0x114,
-   REG_ZZ_X2             = 0x118,
-   REG_ZZ_Y2             = 0x11C,
+//   REG_ZZ_X1             = 0x110,
+//   REG_ZZ_Y1             = 0x114,
+//   REG_ZZ_X2             = 0x118,
+//   REG_ZZ_Y2             = 0x11C,
 
-   REG_ZZ_PAN            = 0x120,
-   REG_ZZ_ROW_PITCH      = 0x124,
-   REG_ZZ_X3             = 0x128,
-   REG_ZZ_Y3             = 0x12C,
+//   REG_ZZ_PAN            = 0x120,
+//   REG_ZZ_ROW_PITCH      = 0x124,
+//   REG_ZZ_X3             = 0x128,
+//   REG_ZZ_Y3             = 0x12C,
 
-   REG_ZZ_RGB            = 0x130,
-   REG_ZZ_FILLRECT       = 0x134,
-   REG_ZZ_COPYRECT       = 0x138,
-   REG_ZZ_FILLTEMPLATE   = 0x13C,
+//   REG_ZZ_RGB            = 0x130,
+//   REG_ZZ_FILLRECT       = 0x134,
+//   REG_ZZ_COPYRECT       = 0x138,
+//   REG_ZZ_FILLTEMPLATE   = 0x13C,
 
-   REG_ZZ_BLIT_SRC       = 0x140,
-   REG_ZZ_BLIT_DST       = 0x144,
-   REG_ZZ_COLORMODE      = 0x148,
-   REG_ZZ_SRC_PITCH      = 0x14C,
+//   REG_ZZ_BLIT_SRC       = 0x140,
+//   REG_ZZ_BLIT_DST       = 0x144,
+//   REG_ZZ_COLORMODE      = 0x148,
+//   REG_ZZ_SRC_PITCH      = 0x14C,
 
-   REG_ZZ_RGB2           = 0x150,
-   REG_ZZ_P2C            = 0x154,
-   REG_ZZ_DRAWLINE       = 0x158,
-   REG_ZZ_P2D            = 0x15C,
+//   REG_ZZ_RGB2           = 0x150,
+//   REG_ZZ_P2C            = 0x154,
+//   REG_ZZ_DRAWLINE       = 0x158,
+//   REG_ZZ_P2D            = 0x15C,
 
-   REG_ZZ_USER1          = 0x160,
-   REG_ZZ_USER2          = 0x164,
-   REG_ZZ_USER3          = 0x168,
-   REG_ZZ_USER4          = 0x16C,
+//   REG_ZZ_USER1          = 0x160,
+//   REG_ZZ_USER2          = 0x164,
+//   REG_ZZ_USER3          = 0x168,
+//   REG_ZZ_USER4          = 0x16C,
 
-   REG_ZZ_INVERTRECT     = 0x170,
+//   REG_ZZ_INVERTRECT     = 0x170,
    REG_ZZ_SPRITE_BITMAP  = 0x174,
-   REG_ZZ_SPRITE_COLORS  = 0x178,
+//   REG_ZZ_SPRITE_COLORS  = 0x178,
    REG_ZZ_VBLANK_STATUS  = 0x17C,
 
    REG_ZZ_BLITTER_DMA_OP = 0x180,
@@ -226,7 +226,37 @@ enum zz_reg_offsets {
    REG_ZZ_W3D_OP           = 0x354,  // W3D_* opcode (handle_w3d_op)
    REG_ZZ_W3D_STATUS       = 0x358,  // W3D_* result (read back)
 
-   //NOT USED 0x35C - 0x4FC
+   // ZTop Timings (the Amiga has no SD; it writes here, the firmware applies)
+   REG_ZZ_TIMING_INDEX     = 0x35C,  // cd[] entry to edit (timing_selected)
+   REG_ZZ_TIMING_M         = 0x360,  // global.multiplier
+   REG_ZZ_TIMING_D         = 0x364,  // global.divider
+   REG_ZZ_TIMING_PHASE_0   = 0x368,  // pclk.phase
+   REG_ZZ_TIMING_PHASE_1   = 0x36C,  // clken.phase
+   REG_ZZ_TIMING_PHASE_2   = 0x370,  // bclk.phase
+   REG_ZZ_TIMING_PHASE_3   = 0x374,  // cpuclk.phase
+   REG_ZZ_TIMING_PHASE_4   = 0x378,  // clk90.phase
+   REG_ZZ_TIMING_PHASE_5   = 0x37C,  // emu_extra_phase
+   REG_ZZ_TIMING_DIV_0     = 0x380,  // pclk.divider
+   REG_ZZ_TIMING_DIV_1     = 0x384,  // clken.divider
+   REG_ZZ_TIMING_DIV_2     = 0x388,  // bclk.divider
+   REG_ZZ_TIMING_DIV_3     = 0x38C,  // cpuclk.divider
+   REG_ZZ_TIMING_DIV_4     = 0x390,  // clk90.divider
+   REG_ZZ_APPLY_TIMINGS    = 0x394,  // magic 0x55AA -> applies
+
+   // ZTop Info (tab Info: screen res, doubled cursor, arm freq; the Amiga has no
+   // SD, it writes here and the firmware applies as b_apply_screen_res_action)
+   REG_ZZ_BOOTSCREEN_RES   = 0x398,  // enum BOOTSCREEN_RES (800x600/1280x720/1920x1080)
+   REG_ZZ_DOUBLED_CURSOR   = 0x39C,  // 0/1
+   REG_ZZ_ARM_FREQ         = 0x3A0,  // enum ARM_FREQUENCY (FREQ_667..FREQ_1300)
+   REG_ZZ_APPLY_INFO       = 0x3A4,  // magic 0x55AA -> applies (ps7_init + hard_reboot)
+
+   /* Preset name, Amiga -> ARM: the SEL_*_TXT windows are READ-ONLY from the
+    * Amiga (the firmware serves them), so the name cannot be pushed through
+    * them. Like REG_ZZ_DEBUG, the Amiga stores the ADDRESS of the NUL-terminated
+    * name here and the firmware copies the string out of Amiga memory. */
+   REG_ZZ_SET_PRESET_NAME = 0x3A8,  // pointer (68k) to the preset name
+
+   //NOT USED 0x3AC - 0x4FC
 
    REG_ZZ_SEL_KS_TXT     = 0x500,
    REG_ZZ_SEL_SCSI_TXT   = 0x600,
@@ -275,6 +305,8 @@ enum zz_reg_offsets {
 #define ARM_CMD_DISPLAY_FRAME   6
 
 // Status flags
+#define ARM_STATUS_READY          0x00
+#define ARM_STATUS_BUSY           0x01
 #define ARM_STATUS_ERROR         0x02
 #define ARM_STATUS_SETUP_NEEDED  0x04
 #define ARM_STATUS_VIDEO_REFRESH 0x08

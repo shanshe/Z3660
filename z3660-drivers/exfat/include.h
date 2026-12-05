@@ -1,14 +1,14 @@
 /*--------------------------------------------------------------------------
 
   exFAT filesystem for MorphOS:
-  Copyright © 2014-2015 Rupert Hausberger
+  Copyright ï¿½ 2014-2015 Rupert Hausberger
 
   FAT12/16/32 filesystem handler:
-  Copyright © 2006 Marek Szyprowski
-  Copyright © 2007-2008 The AROS Development Team
+  Copyright ï¿½ 2006 Marek Szyprowski
+  Copyright ï¿½ 2007-2008 The AROS Development Team
 
   exFAT implementation library:
-  Copyright © 2010-2013 Andrew Nayenko
+  Copyright ï¿½ 2010-2013 Andrew Nayenko
 
 
   This program is free software; you can redistribute it and/or modify it
@@ -98,6 +98,8 @@ extern struct ExecBase *SysBase;
 extern struct DosLibrary *DOSBase;
 extern UTILITYBASE *UtilityBase;
 #endif
+
+#include "inttypes.h"
 
 #endif
 

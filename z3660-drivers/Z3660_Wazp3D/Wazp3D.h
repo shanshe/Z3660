@@ -15,6 +15,7 @@
 #endif
 #include <stdio.h>
 void exit(int hmm) {
+    (void)hmm;
 	while(1);
 }
 
@@ -64,8 +65,8 @@ void exit(int hmm) {
 
 /*======================================================================================*/
 /* fields names that changed from Warp3D V4 to V5 */
-#define reserved1  pinned
-#define DriverBase DriverIFace
+//#define reserved1  pinned
+//#define DriverBase DriverIFace
 
 #ifdef __amigaos4__
 
@@ -122,6 +123,8 @@ void exit(int hmm) {
 
 #if defined(__AROS__) || defined(__MORPHOS__)
 #include "Warp3D.h"
+#elif defined(__Z3660__)
+#include <warp3d/Warp3D.h>
 #else
 #include <Warp3D/Warp3D.h>
 #endif
@@ -163,7 +166,7 @@ struct Library *      Expansion      =NULL;
 
 #endif
 #ifdef __Z3660__ 
-struct Library *      ExpansionBase  =NULL;
+struct ExpansionBase *      ExpansionBase  =NULL;
 #endif
 
 #ifdef __AROS__ 
@@ -283,6 +286,8 @@ struct memory3D{
 #define HIGHCOLORFORMATS (W3D_FMT_R5G5B5|W3D_FMT_B5G5R5|W3D_FMT_R5G5B5PC|W3D_FMT_B5G5R5PC|W3D_FMT_R5G6B5|W3D_FMT_B5G6R5|W3D_FMT_R5G6B5PC|W3D_FMT_B5G6R5PC|W3D_FMT_R8G8B8|W3D_FMT_B8G8R8|W3D_FMT_A8R8G8B8|W3D_FMT_A8B8G8R8|W3D_FMT_R8G8B8A8|W3D_FMT_B8G8R8A8)
 #define ALLCOLORFORMATS  (W3D_FMT_R5G5B5|W3D_FMT_B5G5R5|W3D_FMT_R5G5B5PC|W3D_FMT_B5G5R5PC|W3D_FMT_R5G6B5|W3D_FMT_B5G6R5|W3D_FMT_R5G6B5PC|W3D_FMT_B5G6R5PC|W3D_FMT_R8G8B8|W3D_FMT_B8G8R8|W3D_FMT_A8R8G8B8|W3D_FMT_A8B8G8R8|W3D_FMT_R8G8B8A8|W3D_FMT_B8G8R8A8|W3D_FMT_CLUT)
 #define ALLSTENCILMODES 0xFFFF
+#define USE_BETA21_SOFT3D 0  /* 1 = Beta 21 (SOFT3D_*), 0 = Library (W3D_*) */
+
 typedef void (*HOOKEDFUNCTION)(void *c);
 #define ZMODE(ZUpdate,ZCompareMode) (ZUpdate*8 + (ZCompareMode-1))
 /*==================================================================*/
@@ -914,7 +919,4 @@ ULONG LibMilliTimer(void);
 /*==================================================================================*/
 
 #endif
-
-
-
 

@@ -40,7 +40,7 @@
 
 /* reassign Library bases from global definitions to own struct */
 #define SysBase       db->db_SysBase
-#define DOSBase       db->db_DOSBase
+//#define DOSBase       db->db_DOSBase
 #define UtilityBase   db->db_UtilityBase
 #define ExpansionBase db->db_ExpansionBase
 
@@ -62,7 +62,7 @@ struct devbase {
 
 	ULONG db_Flags;   /* misc */
 	struct Library *db_SysBase; /* Exec Base */
-	struct Library *db_DOSBase;
+	struct Library *DOSBase;
 	struct Library *db_UtilityBase;
 	struct Library *db_ExpansionBase;
 	struct Interrupt *db_interrupt;

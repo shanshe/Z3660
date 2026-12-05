@@ -55,7 +55,7 @@ void open_soft3d56(void)
 //        errorMessage("Z3660 not found. Looking at $10000000 if it is there...\n");
         new_zz_cd = (struct ConfigDev*)malloc(sizeof(struct ConfigDev));
         memset(new_zz_cd, 0, sizeof(struct ConfigDev));
-        while(last_CD=FindConfigDev(last_CD,-1L,-1L)) /* search for all ConfigDevs */
+        while((last_CD=FindConfigDev(last_CD,-1L,-1L))) /* search for all ConfigDevs */
         {
             if(last_CD->cd_NextCD==NULL)
             {

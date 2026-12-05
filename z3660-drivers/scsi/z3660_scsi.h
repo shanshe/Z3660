@@ -7,7 +7,7 @@
 #define DEVICE_DATE "(18 Jan 2026)"
 #define DEVICE_ID_STRING "Z3660SCSI " XSTR(DEVICE_VERSION) "." XSTR(DEVICE_REVISION) " " DEVICE_DATE
 #define DEVICE_VERSION 1
-#define DEVICE_REVISION 5
+#define DEVICE_REVISION 6
 #define DEVICE_PRIORITY 0
 
 #define ARRAY_SIZE(x) ((sizeof (x) / sizeof ((x)[0])))

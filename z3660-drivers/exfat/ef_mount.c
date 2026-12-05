@@ -63,7 +63,7 @@ static int verify_vbr_checksum(struct exFAT_Device* dev, void* sector, UQUAD sec
 	exfat_pread(dev, sector, sector_size, i * sector_size);
 	for (i = 0; i < sector_size / sizeof(vbr_checksum); i++) {
 		if (le32_to_cpu(((const le32_t*) sector)[i]) != vbr_checksum) {
-			exfat_error("invalid VBR checksum 0x%lx (expected 0x%lx)", le32_to_cpu(((const le32_t*) sector)[i]), vbr_checksum);
+			exfat_error("invalid VBR checksum 0x%" PRIx32 " (expected 0x%" PRIx32 ")", le32_to_cpu(((const le32_t*) sector)[i]), vbr_checksum);
 			return 1;
 		}
 	}

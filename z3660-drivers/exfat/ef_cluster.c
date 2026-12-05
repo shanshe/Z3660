@@ -1,14 +1,14 @@
 /*--------------------------------------------------------------------------
 
   exFAT filesystem for MorphOS:
-  Copyright © 2014-2015 Rupert Hausberger
+  Copyright ï¿½ 2014-2015 Rupert Hausberger
 
   FAT12/16/32 filesystem handler:
-  Copyright © 2006 Marek Szyprowski
-  Copyright © 2007-2008 The AROS Development Team
+  Copyright ï¿½ 2006 Marek Szyprowski
+  Copyright ï¿½ 2007-2008 The AROS Development Team
 
   exFAT implementation library:
-  Copyright © 2010-2013 Andrew Nayenko
+  Copyright ï¿½ 2010-2013 Andrew Nayenko
 
 
   This program is free software; you can redistribute it and/or modify it
@@ -40,7 +40,7 @@ static UQUAD s2o(const struct exFAT* ef, UQUAD sector) {
 
 static UQUAD c2s(const struct exFAT* ef, ULONG cluster) {
 	if (cluster < EXFAT_FIRST_DATA_CLUSTER)
-		exfat_fatal("invalid cluster number %lu", cluster);
+		exfat_fatal("invalid cluster number %" PRIu32 "", cluster);
 
 	return le32_to_cpu(ef->ef_SB->es_ClusterSectorStart) + ((UQUAD)(cluster - EXFAT_FIRST_DATA_CLUSTER) << ef->ef_SB->es_SpcBits);
 }
@@ -66,7 +66,7 @@ ULONG exfat_next_cluster(const struct exFAT* ef, const struct exFAT_Node* node, 
 	UQUAD fat_offset;
 
 	if (cluster < EXFAT_FIRST_DATA_CLUSTER)
-		exfat_fatal("bad cluster 0x%lx", cluster);
+		exfat_fatal("bad cluster 0x%" PRIx32 "", cluster);
 
 	if (IS_CONTIGUOUS(*node))
 		return cluster + 1;
@@ -164,9 +164,9 @@ static ULONG allocate_cluster(struct exFAT* ef, ULONG hint)
 static void free_cluster(struct exFAT* ef, ULONG cluster)
 {
 	if (CLUSTER_INVALID(cluster))
-		exfat_fatal("freeing invalid cluster 0x%lx", cluster);
+		exfat_fatal("freeing invalid cluster 0x%" PRIx32 "", cluster);
 	if (cluster - EXFAT_FIRST_DATA_CLUSTER >= ef->ef_CMap.size)
-		exfat_fatal("freeing non-existing cluster 0x%lx (0x%lx)", cluster, ef->ef_CMap.size);
+		exfat_fatal("freeing non-existing cluster 0x%" PRIx32 " (0x%" PRIx32 ")", cluster, ef->ef_CMap.size);
 
 	BMAP_CLR(ef->ef_CMap.chunk, cluster - EXFAT_FIRST_DATA_CLUSTER);
 	ef->ef_CMap.dirty = TRUE;
@@ -198,14 +198,14 @@ static int grow_file(struct exFAT* ef, struct exFAT_Node* node, ULONG current, U
 		previous = exfat_advance_cluster(ef, node, current - 1);
 		if (CLUSTER_INVALID(previous))
 		{
-			exfat_error("invalid cluster 0x%lx while growing", previous);
+			exfat_error("invalid cluster 0x%" PRIx32 " while growing", previous);
 			return -ERROR_NO_FREE_STORE; //EIO;
 		}
 	}
 	else
 	{
 		if (node->en_FPtrIndex != 0)
-			exfat_fatal("non-zero pointer index (%lu)", node->en_FPtrIndex);
+			exfat_fatal("non-zero pointer index (%" PRIx32 ")", node->en_FPtrIndex);
 		/* file does not have clusters (i.e. is empty), allocate
 		the first one for it */
 		previous = allocate_cluster(ef, 0);
@@ -251,9 +251,9 @@ static int shrink_file(struct exFAT* ef, struct exFAT_Node* node, ULONG current,
 	if (difference == 0)
 		exfat_fatal("zero difference passed");
 	if (node->en_StartCluster == EXFAT_CLUSTER_FREE)
-		exfat_fatal("unable to shrink empty file (%lu clusters)", current);
+		exfat_fatal("unable to shrink empty file (%" PRIu32 " clusters)", current);
 	if (current < difference)
-		exfat_fatal("file underflow (%lu < %lu)", current, difference);
+		exfat_fatal("file underflow (%" PRIu32 " < %" PRIu32 ")", current, difference);
 
 	/* crop the file */
 	if (current > difference)
@@ -261,7 +261,7 @@ static int shrink_file(struct exFAT* ef, struct exFAT_Node* node, ULONG current,
 		ULONG last = exfat_advance_cluster(ef, node, current - difference - 1);
 		if (CLUSTER_INVALID(last))
 		{
-			exfat_error("invalid cluster 0x%lx while shrinking", last);
+			exfat_error("invalid cluster 0x%" PRIx32 " while shrinking", last);
 			return -ERROR_NO_FREE_STORE; //EIO;
 		}
 		previous = exfat_next_cluster(ef, node, last);
@@ -280,7 +280,7 @@ static int shrink_file(struct exFAT* ef, struct exFAT_Node* node, ULONG current,
 	{
 		if (CLUSTER_INVALID(previous))
 		{
-			exfat_error("invalid cluster 0x%lx while freeing after shrink", previous);
+			exfat_error("invalid cluster 0x%" PRIx32 " while freeing after shrink", previous);
 			return -ERROR_NO_FREE_STORE; //EIO;
 		}
 		next = exfat_next_cluster(ef, node, previous);
@@ -308,7 +308,7 @@ static int erase_range(struct exFAT* ef, struct exFAT_Node* node, UQUAD begin, U
 	cluster = exfat_advance_cluster(ef, node, begin / CLUSTER_SIZE(*ef->ef_SB));
 	if (CLUSTER_INVALID(cluster))
 	{
-		exfat_error("invalid cluster 0x%lx while erasing", cluster);
+		exfat_error("invalid cluster 0x%" PRIx32 " while erasing", cluster);
 		return -ERROR_NO_FREE_STORE;// EIO;
 	}
 	/* erase from the beginning to the closest cluster boundary */
@@ -319,7 +319,7 @@ static int erase_range(struct exFAT* ef, struct exFAT_Node* node, UQUAD begin, U
 		cluster = exfat_next_cluster(ef, node, cluster);
 		/* the cluster cannot be invalid because we have just allocated it */
 		if (CLUSTER_INVALID(cluster))
-			exfat_fatal("invalid cluster 0x%lx after allocation", cluster);
+			exfat_fatal("invalid cluster 0x%" PRIx32 " after allocation", cluster);
 		erase_raw(ef, CLUSTER_SIZE(*ef->ef_SB), exfat_c2o(ef, cluster));
 		cluster_boundary += CLUSTER_SIZE(*ef->ef_SB);
 	}

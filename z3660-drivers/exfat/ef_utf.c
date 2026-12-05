@@ -1,14 +1,14 @@
 /*--------------------------------------------------------------------------
 
   exFAT filesystem for MorphOS:
-  Copyright © 2014-2015 Rupert Hausberger
+  Copyright ï¿½ 2014-2015 Rupert Hausberger
 
   FAT12/16/32 filesystem handler:
-  Copyright © 2006 Marek Szyprowski
-  Copyright © 2007-2008 The AROS Development Team
+  Copyright ï¿½ 2006 Marek Szyprowski
+  Copyright ï¿½ 2007-2008 The AROS Development Team
 
   exFAT implementation library:
-  Copyright © 2010-2013 Andrew Nayenko
+  Copyright ï¿½ 2010-2013 Andrew Nayenko
 
 
   This program is free software; you can redistribute it and/or modify it
@@ -34,7 +34,8 @@
 
 /*------------------------------------------------------------------------*/
 
-typedef int wchar_t;
+/* wchar_t is provided by the (new) NDK via <stddef.h>; gcc defines __WCHAR_TYPE__ */
+//typedef int wchar_t;
 
 static char* wchar_to_utf8(char* output, wchar_t wc, size_t outsize)
 {
@@ -216,7 +217,7 @@ int utf8_to_utf16(le16_t* output, const char* input, size_t outsize, size_t insi
 		inp = utf8_to_wchar(inp, &wc, insize - (inp - input));
 		if (inp == NULL)
 		{
-			exfat_error("illegal UTF-8 sequence '%s' (%ld)", input, (LONG)strlen(input));
+			exfat_error("illegal UTF-8 sequence '%s' (%" PRId32 ")", input, (LONG)strlen(input));
 			return -ERROR_BAD_NUMBER; //EILSEQ;
 		}
 		outp = wchar_to_utf16(outp, wc, outsize - (outp - output));

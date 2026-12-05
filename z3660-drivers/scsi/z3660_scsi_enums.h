@@ -52,6 +52,8 @@ enum piscsi_cmds {
     PISCSI_CMD_LOADFS       = 0x94,
     PISCSI_CMD_GET_FS_INFO  = 0x98,
     PISCSI_CMD_USED_DMA     = 0x9C,
+    PISCSI_CMD_PDT          = 0xA0,
+    PISCSI_CMD_STATUS       = 0xA4,
     PISCSI_DBG_MSG          = 0x100,
     PISCSI_DBG_VAL1         = 0x110,
     PISCSI_DBG_VAL2         = 0x114,

@@ -568,7 +568,7 @@ int sprintf(char *str, const char *format, ...)
 
 struct data {
 	char *str;
-	unsigned int n;
+	size_t n;
 };
 
 #ifdef __MORPHOS__
@@ -585,7 +585,7 @@ static long vsnprintf_uc(long c, struct data *data)
 	return -1;
 }
 
-int vsnprintf(char *str, unsigned int n, const char *format, va_list args)
+int vsnprintf(char *str, size_t n, const char *format, va_list args)
 {
 	struct data data = { str, n };
 
@@ -598,7 +598,7 @@ int vsnprintf(char *str, unsigned int n, const char *format, va_list args)
 	return -1;
 }
 
-int snprintf(char *str, unsigned int n, const char *format, ...)
+int snprintf(char *str, size_t n, const char *format, ...)
 {
 	int size;
 	va_list args;

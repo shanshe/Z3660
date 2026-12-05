@@ -1,4 +1,8 @@
+#if defined(__Z3660__)
+#include <warp3d/Warp3D.h>        /* definitions of WORD ,UBYTE, etc... */
+#else
 #include <Warp3D/Warp3D.h>        /* definitions of WORD ,UBYTE, etc... */
+#endif
 
 ASM(W3D_Context*)    LibW3D_CreateContext       (A0(ULONG* error), A1(struct TagItem* CCTags)) {return (W3D_Context*)W3D_CreateContext(error,CCTags);} 
 ASM(void)            LibW3D_DestroyContext      (A0(W3D_Context* context)) {W3D_DestroyContext(context);} 

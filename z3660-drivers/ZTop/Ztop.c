@@ -74,10 +74,17 @@ quit
 #include <gadgets/chooser.h>
 #include <proto/chooser.h>
 
+#include <gadgets/button.h>
+#include <proto/button.h>
+
+#include <images/bevel.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "../common/z3660_regs.h"
+#include "ztop_core/ztop_cfg.h"
+#include "ztop_core/ztop_nav.h"
 #include <string.h>
 
 void refresh_zz_info(struct Window *win);
@@ -97,6 +104,22 @@ IMPORT struct Library *ButtonBase,
                       *WindowBase,
                       *GadToolsBase;
 
+/* Global library bases required by reaction.lib (GetAttrsA/SetAttrsA and the
+ * class helpers reference these symbols directly: they do
+ * movea.l _UtilityBase,a6 / _IntuitionBase,a6). Without them the attribute
+ * calls jump through a NULL base and return garbage.
+ *
+ * DEFINITION, not IMPORT: `IMPORT` expands to `extern` in exec/types.h, so it
+ * only DECLARES the symbol. reaction.lib references _GfxBase/_IntuitionBase/
+ * _UtilityBase but does not define them either (verified with nm over the
+ * library objects), so with IMPORT nobody defined them, the linker resolved
+ * them to 0 and every GetAttrsA() from reaction.lib jumped through a NULL base:
+ * a silent no-op. SetAttrs happened to work (different path) but GetAttrs never
+ * wrote its destination, so zz_fill_cfg() silently kept the defaults. */
+struct IntuitionBase *IntuitionBase = NULL;
+struct Library       *UtilityBase   = NULL;
+struct GfxBase       *GfxBase       = NULL;
+
 struct Library* ExpansionBase;
 
 struct List dlist;
@@ -104,6 +127,21 @@ struct List *kickstarts_list;
 struct List *ext_kickstarts_list;
 struct List *scsis_list;
 int scsi[7]={0,0,0,0,0,0,0};
+struct List *adfs_list;
+int adf[8]={0,0,0,0,0,0,0,0};
+
+/* Timing frequency selector (50..120 MHz) -> cd[] index 0..14. */
+struct List *timing_freqs_list;
+int timing_freq_index = 0;
+/* Timings Apply button enabled flag: mirrors the ARM apply_timings_button_enabled
+ * (set by ztop_timings_recompute; a disabled button must not run its action). */
+int apply_timings_button_enabled = 1;
+/* Info: boot screen resolution / arm frequency chooser lists. */
+struct List *screen_res_list;
+struct List *arm_freq_list;
+int screen_res_index = 0;
+int arm_freq_index = 0;
+int doubled_cursor_enabled = 0;
 
 struct ConfigDev* zz_cd;
 volatile UBYTE* zz_regs;
@@ -112,29 +150,39 @@ char txt_buf[64];
 char window_title[64]="";
 
 static BPTR ztop_log_fh = (BPTR)0;
-//#define DEBUG_ZTOP_LOG
+/* #define DEBUG_ZTOP_LOG  (enable only for debugging) */
 #ifdef DEBUG_ZTOP_LOG
+#define ZTOP_LOG_PATH "Almacen:ZTop-gcc.log"
+
 static void ztop_log_open(void)
 {
-   ztop_log_fh = Open((STRPTR)"Almacen:ZTop-gcc.log", MODE_NEWFILE);
+   /* Recreate the log at startup. */
+   ztop_log_fh = Open((STRPTR)ZTOP_LOG_PATH, MODE_NEWFILE);
+   if (ztop_log_fh)
+      Close(ztop_log_fh);
+   ztop_log_fh = (BPTR)0;
 }
 
 static void ztop_log(const char *msg)
 {
-   if (!ztop_log_fh || !msg)
+   /* Open-append-write-CLOSE per message: Flush() alone does not guarantee the
+    * bytes reach the disk (handler cache), and we need them on disk before the
+    * firmware resets the machine. Close() forces the write-through. */
+   BPTR fh;
+   if (!msg)
       return;
-   FPuts(ztop_log_fh, (STRPTR)msg);
-   FPuts(ztop_log_fh, (STRPTR)"\n");
-   Flush(ztop_log_fh);
+   fh = Open((STRPTR)ZTOP_LOG_PATH, MODE_READWRITE);
+   if (!fh)
+      return;
+   Seek(fh, 0, OFFSET_END);
+   FPuts(fh, (STRPTR)msg);
+   FPuts(fh, (STRPTR)"\n");
+   Close(fh);
 }
 
 static void ztop_log_close(void)
 {
-   if (ztop_log_fh)
-   {
-      Close(ztop_log_fh);
-      ztop_log_fh = (BPTR)0;
-   }
+   ztop_log_fh = (BPTR)0;
 }
 
 static void ztop_log_ptr(const char *name, const void *ptr)
@@ -151,6 +199,43 @@ static void ztop_log_open(void) {}
 static void ztop_log(const char *msg) {}
 static void ztop_log_close(void) {}
 static void ztop_log_ptr(const char *name, const void *ptr) {}
+#endif
+
+/* Send a string to the ARM debug console through REG_ZZ_DEBUG: the firmware sees
+ * the register write and prints the pointed-to Amiga memory on its console.
+ * This is the only debug channel that survives the hard_reboot the Apply buttons
+ * trigger (a disk log stays in the handler's cache, RAM: is wiped by the reset).
+ * Works without opening anything on disk, which also keeps it AmigaOS-toolchain
+ * safe while debugging. Disabled unless DEBUG_ZTOP_DSTR is defined: the call
+ * sites stay in the code (no-op) so they are ready to re-enable by flipping the
+ * define. */
+/* #define DEBUG_ZTOP_DSTR  (uncomment only for debugging) */
+#ifdef DEBUG_ZTOP_DSTR
+static void dstr(const char *msg)
+{
+   static char arm_message[160];
+   char *p = arm_message;
+   int n = 0;
+   static int initialized = 0;
+   ULONG msg_len;
+
+   if (!initialized) {
+      /* Magic the firmware uses to bring its debug channel up. */
+      *((volatile uint32_t *)(zz_regs + REG_ZZ_DEBUG)) = 0xDB600001;
+      initialized = 1;
+   }
+   if (msg != NULL)
+      while (*msg && n < (int)sizeof(arm_message) - 2) { *p++ = *msg++; n++; }
+   *p++ = 0;
+
+   /* The ARM must see the bytes in memory: flush the cache over the buffer. */
+   msg_len = (ULONG)(p - arm_message);
+   CachePreDMA((APTR)arm_message, &msg_len, 0);
+   *((volatile uint32_t *)(zz_regs + REG_ZZ_DEBUG)) = (ULONG)arm_message;
+   CachePostDMA((APTR)arm_message, &msg_len, 0);
+}
+#else
+static void dstr(const char *msg) { (void)msg; }
 #endif
 
 #define INFO_STR_WIDTH 60
@@ -181,6 +266,8 @@ enum
    GID_PAGELAY3,
    GID_PAGELAY4,
    GID_PAGELAY5,
+   GID_PAGELAY6,
+   GID_PAGELAY_TIMINGS,
 
    GID_INFO_CPU_FREQ,
    GID_INFO_FWVER,
@@ -200,6 +287,10 @@ enum
    GID_INFO_MON_SWITCH_SEL,
    GID_INFO_CTS_ACT_LEVEL,
    GID_INFO_SEL_ACT_LEVEL,
+   GID_INFO_BOOTSCREEN_RES,
+   GID_INFO_DOUBLED_CURSOR,
+   GID_INFO_ARM_FREQ,
+   GID_INFO_BTN_APPLY_INFO,
 
    GID_BOOT_CPU_FREQ,
    GID_BOOT_LIST_BOOTMODE,
@@ -224,6 +315,17 @@ enum
    GID_SCSI6,
    GID_SCSI_BTN_APPLY_SCSI,
    GID_SCSI_BTN_APPLY_ALL,
+
+   GID_ADF0,
+   GID_ADF1,
+   GID_ADF2,
+   GID_ADF3,
+   GID_ADF4,
+   GID_ADF5,
+   GID_ADF6,
+   GID_ADF7,
+   GID_ADF_BTN_APPLY_ADF,
+   GID_ADF_BTN_APPLY_ALL,
 
    GID_MISC_MAC,
    GID_MISC_BPTON,
@@ -254,10 +356,38 @@ enum
    GID_PRESET_BTN_DELETE_PRESET,
    GID_PRESET_BTN_APPLY_ALL,
 
+   GID_TIMING_INDEX,
+   GID_TIMING_FREQ,
+   GID_TIMING_M,
+   GID_TIMING_D,
+   GID_TIMING_BASE,
+   GID_TIMING_PHASE_0,
+   GID_TIMING_PHASE_1,
+   GID_TIMING_PHASE_2,
+   GID_TIMING_PHASE_3,
+   GID_TIMING_PHASE_4,
+   GID_TIMING_PHASE_5,
+   GID_TIMING_NS_0,
+   GID_TIMING_NS_1,
+   GID_TIMING_NS_2,
+   GID_TIMING_NS_3,
+   GID_TIMING_NS_4,
+   GID_TIMING_DIV_0,
+   GID_TIMING_DIV_1,
+   GID_TIMING_DIV_2,
+   GID_TIMING_DIV_3,
+   GID_TIMING_DIV_4,
+   GID_TIMING_MHZ_0,
+   GID_TIMING_MHZ_1,
+   GID_TIMING_MHZ_2,
+   GID_TIMING_MHZ_3,
+   GID_TIMING_MHZ_4,
+   GID_TIMING_BTN_APPLY,
+   GID_TIMING_BTN_APPLY_ALL,
 
    GID_LAST
 };
-#define REFRESH_COUNT 15
+#define REFRESH_COUNT 18
 int table_refresh[REFRESH_COUNT]={
    GID_INFO_CPU_FREQ,
    GID_INFO_FWVER,
@@ -274,6 +404,13 @@ int table_refresh[REFRESH_COUNT]={
    GID_INFO_MON_SWITCH_SEL,
    GID_INFO_CTS_ACT_LEVEL,
    GID_INFO_SEL_ACT_LEVEL,
+   /* The three Info choosers/flags need the repaint too: without it they keep
+    * the item 0 painted at open (the value IS set with SetAttrs, but the widget
+    * is not redrawn until something else forces it - moving the window or
+    * switching tab). That was the "always 800x600 / 667 on open" bug. */
+   GID_INFO_BOOTSCREEN_RES,
+   GID_INFO_ARM_FREQ,
+   GID_INFO_DOUBLED_CURSOR,
 };
 struct Gadget *gadgets[GID_LAST];
 
@@ -298,7 +435,7 @@ enum {
    UAEJIT_030,
    UAE_040,
    UAEJIT_040,
-   UAE_030_MMU,        // index-aligned with the firmware BOOTMODE enums; append-only
+   EMU68,              // index-aligned with the firmware BOOTMODE enums; append-only
    NUM_BOOTMODES
 };
 char bootmode_names[NUM_BOOTMODES][25]={
@@ -310,61 +447,194 @@ char bootmode_names[NUM_BOOTMODES][25]={
    "030 UAE JIT emu ",
    "040 UAE emu     ",
    "040 UAE JIT emu ",
-   "030 UAE MMU emu ",
+   "Emu68 68k JIT   ",
 };
 
 #define KS_CHARS "012345678901234567890123456789"
-char *kickstarts[] = {
-   "0" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "1" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "2" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "3" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "4" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "5" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "6" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "7" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "8" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "9" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   NULL
-};
-char *ext_kickstarts[] = {
-   "00" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "01" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "02" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "03" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "04" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "05" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "06" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "07" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "08" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   "09" KS_CHARS "\0" KS_CHARS KS_CHARS,
-   NULL
-};
+/* These catalogs are filled at startup by the load loops (x[i][j]=...), so the
+ * elements must point at WRITABLE storage. They used to be arrays of pointers to
+ * string literals; writing through them scribbled on the literals (SCSI's and
+ * ADF's literals are identical and adjacent, so they corrupted each other ->
+ * crossed labels between the SCSI and ADF tabs). Each element now points to its
+ * own buffer, seeded with the placeholder label below. */
+#define CATALOG_LEN 128
+
+/* ⚠ MUST MATCH ADF_MAX / ADF_PATH_MAX / HDF_MAX / HDF_PATH_MAX in the firmware
+ * (config_file.h). The drivers repo does not include that header, so they cannot be
+ * shared: if the numbers change there, change them here too. A mismatch means the
+ * Amiga ZTop reads the wrong list. */
+#define ADF_MAX       32
+#define ADF_PATH_MAX  128
+#define HDF_MAX       32
+#define HDF_PATH_MAX  128
+#define KICK_MAX      32
+#define KICK_PATH_MAX 150
+
+char kickstarts_buf[KICK_MAX+1][CATALOG_LEN];
+char *kickstarts[KICK_MAX+2];
+char ext_kickstarts_buf[KICK_MAX+1][CATALOG_LEN];
+char *ext_kickstarts[KICK_MAX+2];
+char scsis_buf[HDF_MAX+1][CATALOG_LEN];
+char *scsis[HDF_MAX+2];
+char adfs_buf[ADF_MAX+1][CATALOG_LEN];
+char *adfs[ADF_MAX+2];
+char presets_buf[8][CATALOG_LEN];
+char *presets[9];
+
+/* Edit buffers for the string gadgets.
+ *
+ * On OS3.2 reaction.library's GetAttr(obj, STRINGA_TextVal, &ptr) hands back an
+ * unstable pointer: reading it in the GADGETUP of the box just edited happens to
+ * work, but any other time it returns garbage (GA_ID, CHOOSER_Selected,
+ * CHECKBOX_Checked, SLIDER_Level all read fine -- only the text does not). The
+ * RKM documents the reliable way to read a string gadget: give it your own
+ * Buffer, "the input buffer is where data typed into the gadget is placed by
+ * Intuition; the program can examine this buffer at any time". So every editable
+ * string gadget gets its own STRINGA_Buffer and the code reads these buffers. */
+char mac_buf[MAC_STR_LEN];
+char tim_m_buf[16], tim_d_buf[16];
+char tim_phase_buf[6][16], tim_div_buf[5][16];
+char tim_ns_buf[5][16], tim_mhz_buf[5][16];
+char tim_base_buf[32];
+
+static void init_catalog(char *buf, char **ptrs, int n, const char *const *seeds)
+{
+   int i;
+   for (i = 0; i < n; i++) {
+      ptrs[i] = buf + (size_t)i * CATALOG_LEN;
+      if (seeds[i]) { strncpy(ptrs[i], seeds[i], CATALOG_LEN - 1); ptrs[i][CATALOG_LEN - 1] = 0; }
+      else ptrs[i][0] = 0;
+   }
+   ptrs[n] = NULL;
+}
+void init_catalogs(void)
+{
+   static const char *const ks_seed[KICK_MAX+1] = {
+      "0" KS_CHARS "\0" KS_CHARS KS_CHARS, "1" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "2" KS_CHARS "\0" KS_CHARS KS_CHARS, "3" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "4" KS_CHARS "\0" KS_CHARS KS_CHARS, "5" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "6" KS_CHARS "\0" KS_CHARS KS_CHARS, "7" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "8" KS_CHARS "\0" KS_CHARS KS_CHARS, "9" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "10" KS_CHARS "\0" KS_CHARS KS_CHARS, "11" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "12" KS_CHARS "\0" KS_CHARS KS_CHARS, "13" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "14" KS_CHARS "\0" KS_CHARS KS_CHARS, "15" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "16" KS_CHARS "\0" KS_CHARS KS_CHARS, "17" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "18" KS_CHARS "\0" KS_CHARS KS_CHARS, "19" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "20" KS_CHARS "\0" KS_CHARS KS_CHARS, "21" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "22" KS_CHARS "\0" KS_CHARS KS_CHARS, "23" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "24" KS_CHARS "\0" KS_CHARS KS_CHARS, "25" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "26" KS_CHARS "\0" KS_CHARS KS_CHARS, "27" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "28" KS_CHARS "\0" KS_CHARS KS_CHARS, "29" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "30" KS_CHARS "\0" KS_CHARS KS_CHARS, "31" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "32" KS_CHARS "\0" KS_CHARS KS_CHARS, };
+   static const char *const eks_seed[KICK_MAX+1] = {
+      "00" KS_CHARS "\0" KS_CHARS KS_CHARS, "01" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "02" KS_CHARS "\0" KS_CHARS KS_CHARS, "03" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "04" KS_CHARS "\0" KS_CHARS KS_CHARS, "05" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "06" KS_CHARS "\0" KS_CHARS KS_CHARS, "07" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "08" KS_CHARS "\0" KS_CHARS KS_CHARS, "09" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "10" KS_CHARS "\0" KS_CHARS KS_CHARS, "11" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "12" KS_CHARS "\0" KS_CHARS KS_CHARS, "13" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "14" KS_CHARS "\0" KS_CHARS KS_CHARS, "15" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "16" KS_CHARS "\0" KS_CHARS KS_CHARS, "17" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "18" KS_CHARS "\0" KS_CHARS KS_CHARS, "19" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "20" KS_CHARS "\0" KS_CHARS KS_CHARS, "21" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "22" KS_CHARS "\0" KS_CHARS KS_CHARS, "23" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "24" KS_CHARS "\0" KS_CHARS KS_CHARS, "25" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "26" KS_CHARS "\0" KS_CHARS KS_CHARS, "27" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "28" KS_CHARS "\0" KS_CHARS KS_CHARS, "29" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "30" KS_CHARS "\0" KS_CHARS KS_CHARS, "31" KS_CHARS "\0" KS_CHARS KS_CHARS,
+      "32" KS_CHARS "\0" KS_CHARS KS_CHARS, };
 #define SCSI_CHARS "012345678901234567890123456789"
-char *scsis[] = {
-   "Disabled" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 0" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 1" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 2" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 3" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 4" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 5" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 6" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 7" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 8" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   " 9" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "10" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "11" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "12" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "13" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "14" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "15" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "16" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "17" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "18" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
-   "19" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+   static const char *const scsi_seed[HDF_MAX+1] = {
+      "Disabled" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      " 0" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, " 1" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      " 2" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, " 3" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      " 4" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, " 5" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      " 6" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, " 7" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      " 8" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, " 9" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "10" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "11" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "12" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "13" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "14" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "15" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "16" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "17" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "18" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "19" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "20" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "21" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "22" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "23" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "24" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "25" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "26" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "27" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "28" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "29" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS,
+      "30" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, "31" SCSI_CHARS "\0" SCSI_CHARS SCSI_CHARS, };
+#define ADF_CHARS "012345678901234567890123456789"
+   static const char *const adf_seed[ADF_MAX+1] = {
+      "Disabled" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      " 0" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, " 1" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      " 2" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, " 3" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      " 4" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, " 5" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      " 6" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, " 7" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      " 8" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, " 9" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      "10" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, "11" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      "12" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, "13" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      "14" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, "15" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      "16" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, "17" ADF_CHARS "\0" ADF_CHARS ADF_CHARS,
+      "18" ADF_CHARS "\0" ADF_CHARS ADF_CHARS, "19" ADF_CHARS "\0" ADF_CHARS ADF_CHARS };
+#define PRESET_CHARS "012345678901234567890123456789"
+   static const char *const preset_seed[8] = {
+      " 0 " PRESET_CHARS, " 1 " PRESET_CHARS, " 2 " PRESET_CHARS, " 3 " PRESET_CHARS,
+      " 4 " PRESET_CHARS, " 5 " PRESET_CHARS, " 6 " PRESET_CHARS, " 7 " PRESET_CHARS };
+
+   init_catalog(&kickstarts_buf[0][0], kickstarts, KICK_MAX+1, ks_seed);
+   init_catalog(&ext_kickstarts_buf[0][0], ext_kickstarts, KICK_MAX+1, eks_seed);
+   init_catalog(&scsis_buf[0][0], scsis, HDF_MAX+1, scsi_seed);
+   init_catalog(&adfs_buf[0][0], adfs, ADF_MAX+1, adf_seed);
+   init_catalog(&presets_buf[0][0], presets, 8, preset_seed);
+}
+
+char *timing_freqs[] = {
+   " 50 MHz",
+   " 55 MHz",
+   " 60 MHz",
+   " 65 MHz",
+   " 70 MHz",
+   " 75 MHz",
+   " 80 MHz",
+   " 85 MHz",
+   " 90 MHz",
+   " 95 MHz",
+   "100 MHz",
+   "105 MHz",
+   "110 MHz",
+   "115 MHz",
+   "120 MHz",
    NULL
 };
+#define NUM_TIMING_FREQS 15
+char *screen_res_names[] = {
+   "800x600",
+   "1280x720",
+   "1920x1080",
+   NULL
+};
+#define NUM_SCREEN_RES 3
+char *arm_freq_names[] = {
+   "667",
+   "767",
+   "867",
+   "900",
+   "933",
+   "967",
+   "1000",
+   "1033",
+   "1067",
+   "1100",
+   "1133",
+   "1167",
+   "1200",
+   "1233",
+   "1267",
+   "1300",
+   NULL
+};
+#define NUM_ARM_FREQS 16
 #define PRESET_CHARS "012345678901234567890123456789"
 char *presets[] = {
    " 0 " PRESET_CHARS,
@@ -441,8 +711,8 @@ void errorMessage(char* error)
 }
 void Pop(char *fmt)
 {
-   struct IntuitionBase *IntuitionBase;
-   if ((IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 0))) {
+   if (!IntuitionBase) return;
+   {
       struct EasyStruct es;
 
       es.es_StructSize = sizeof(struct EasyStruct);
@@ -452,7 +722,6 @@ void Pop(char *fmt)
       es.es_GadgetFormat = "Ok";
 
       EasyRequestArgs(NULL, &es, NULL, NULL);
-      CloseLibrary((struct Library *)IntuitionBase);
    }
 }
 
@@ -537,13 +806,13 @@ uint32_t get_monitor_switch(void)
 {
    uint32_t monitor_switch=0;
    int temp;
-   GetAttrs((Object *)gadgets[GID_INFO_MON_SWITCH_CTS], CHECKBOX_Checked, &temp, TAG_END);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_INFO_MON_SWITCH_CTS], (ULONG *)&temp);
    monitor_switch|=temp?0x01:0;
-   GetAttrs((Object *)gadgets[GID_INFO_MON_SWITCH_SEL], CHECKBOX_Checked, &temp, TAG_END);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_INFO_MON_SWITCH_SEL], (ULONG *)&temp);
    monitor_switch|=temp?0x02:0;
-   GetAttrs((Object *)gadgets[GID_INFO_CTS_ACT_LEVEL], CHECKBOX_Checked, &temp, TAG_END);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_INFO_CTS_ACT_LEVEL], (ULONG *)&temp);
    monitor_switch|=temp?0x10:0;
-   GetAttrs((Object *)gadgets[GID_INFO_SEL_ACT_LEVEL], CHECKBOX_Checked, &temp, TAG_END);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_INFO_SEL_ACT_LEVEL], (ULONG *)&temp);
    monitor_switch|=temp?0x20:0;
    return(monitor_switch);
 }
@@ -581,6 +850,18 @@ uint32_t zz_get_selected_bootmode(void)
 {
    return zz_get_reg(REG_ZZ_BOOTMODE);
 }
+/* ARM frequency chooser index (enum ARM_FREQUENCY: 0=667 .. 15=1300). The
+ * firmware seeds REG_ZZ_ARM_FREQ from the config; the ARM app writes it. */
+uint32_t zz_get_arm_freq(void)
+{
+   return zz_get_reg(REG_ZZ_ARM_FREQ);
+}
+/* Timing frequency chooser index (cd[] entry). The firmware seeds it from
+ * get_clock_index(config.cpufreq) and re-seeds on every index write. */
+uint32_t zz_get_timing_index(void)
+{
+   return zz_get_reg(REG_ZZ_TIMING_INDEX);
+}
 uint32_t zz_get_selected_kickstart(void)
 {
 #ifndef UAETEST
@@ -603,6 +884,14 @@ uint32_t zz_get_selected_scsi(int scsi)
    return zz_get_reg(REG_ZZ_SCSI_SEL_0+scsi*4);
 #else
    return(scsi*2UL);
+#endif
+}
+uint32_t zz_get_selected_adf(int adfval)
+{
+#ifndef UAETEST
+   return zz_get_reg(REG_ZZ_ADF_SEL_0+adfval*4);
+#else
+   return(adfval*2UL);
 #endif
 }
 uint32_t zz_get_bpton(void)
@@ -710,18 +999,6 @@ void zz_set_selected_bootmode(uint16_t bm)
 {
    zz_set_reg(REG_ZZ_BOOTMODE, bm);
 }
-void zz_set_selected_kickstart(uint16_t ks)
-{
-   zz_set_reg(REG_ZZ_KS_SEL, ks);
-}
-void zz_set_selected_ext_kickstart(uint16_t ks)
-{
-   zz_set_reg(REG_ZZ_EXT_KS_SEL, ks);
-}
-void zz_set_selected_scsi(uint32_t index,uint16_t scsi)
-{
-   zz_set_reg(REG_ZZ_SCSI_SEL_0+(index<<2), scsi);
-}
 void zz_set_selected_preset(struct Window *win,int index)
 {
    zz_set_reg(REG_ZZ_PRESET_SEL,index);
@@ -739,65 +1016,18 @@ void zz_set_selected_scsi_txt(uint16_t scsi)
 {
    zz_set_reg(REG_ZZ_SCSI_SEL_TXT, scsi);
 }
+void zz_set_selected_adf_txt(uint16_t adfval)
+{
+   zz_set_reg(REG_ZZ_ADF_SEL_TXT, adfval);
+}
 void zz_set_selected_preset_txt(int index)
 {
    zz_set_reg(REG_ZZ_PRESET_SEL_TXT,index);
 }
 
-void zz_set_apply_bootmode(void)
-{
-   int bootmode;
-   int cpufreq;
-   int kickstart,ext_kickstart;
-   int scsiboot;
-   int test_enable;
-   int cpuram_enable;
-   int mount_sd_0x76;
-   int mount_sd_root;
-   int monitor_switch;
-   int autoconfig_ram;
-   int autoconfig_rtg;
-
-   GetAttrs((Object *)gadgets[GID_BOOT_LIST_BOOTMODE], LISTBROWSER_Selected, &bootmode, TAG_END);
-   zz_set_selected_bootmode(bootmode);
-   GetAttrs((Object *)gadgets[GID_BOOT_CPU_FREQ], SLIDER_Level, &cpufreq, TAG_DONE);
-   zz_set_cpu_freq(cpufreq);
-   GetAttrs((Object *)gadgets[GID_BOOT_LIST_KICKSTART], CHOOSER_Selected, &kickstart, TAG_END);
-   zz_set_selected_kickstart(kickstart);
-   GetAttrs((Object *)gadgets[GID_BOOT_LIST_EXT_KICKSTART], CHOOSER_Selected, &ext_kickstart, TAG_END);
-   zz_set_selected_ext_kickstart(ext_kickstart);
-
-   GetAttrs((Object *)gadgets[GID_BOOT_SCSIBOOT], CHECKBOX_Checked, &scsiboot, TAG_END);
-   zz_set_scsiboot_enabled(scsiboot);
-   GetAttrs((Object *)gadgets[GID_BOOT_AUTOCONFIG_RAM], CHECKBOX_Checked, &autoconfig_ram, TAG_END);
-   zz_set_autoconfig_ram_enabled(autoconfig_ram);
-   GetAttrs((Object *)gadgets[GID_BOOT_AUTOCONFIG_RTG], CHECKBOX_Checked, &autoconfig_rtg, TAG_END);
-   zz_set_autoconfig_rtg_enabled(autoconfig_rtg);
-   GetAttrs((Object *)gadgets[GID_BOOT_ENABLETEST], CHECKBOX_Checked, &test_enable, TAG_END);
-   zz_set_test_enabled(test_enable);
-   GetAttrs((Object *)gadgets[GID_CPURAM_ENABLE], CHECKBOX_Checked, &cpuram_enable, TAG_END);
-   zz_set_cpuram_enabled(cpuram_enable);
-   GetAttrs((Object *)gadgets[GID_MOUNT_SD_0x76], CHECKBOX_Checked, &mount_sd_0x76, TAG_END);
-   zz_set_mount_sd_0x76(mount_sd_0x76);
-   GetAttrs((Object *)gadgets[GID_MOUNT_SD_ROOT], CHECKBOX_Checked, &mount_sd_root, TAG_END);
-   zz_set_mount_sd_root(mount_sd_root);
-
-   monitor_switch=get_monitor_switch();
-   zz_set_monitor_switch(monitor_switch);
-}
 void zz_set_hardreboot(void)
 {
    zz_set_reg(REG_ZZ_APPLY_BOOTMODE, 0x5A5A); // ARM hard reboot
-}
-void zz_set_apply_scsi(void)
-{
-   int scsi[7];
-   int i;
-   for(i=0;i<7;i++)
-   {
-      GetAttrs((Object *)gadgets[GID_SCSI0+i], CHOOSER_Selected, &scsi[i], TAG_END);
-      zz_set_selected_scsi(i,scsi[i]);
-   }
 }
 uint8_t hex2int(char c1, char c2)
 {
@@ -816,26 +1046,6 @@ uint8_t hex2int(char c1, char c2)
       data|=c2-'A'+10;
    return data;
 }
-void zz_set_apply_misc(void)
-{
-   int bpton,bptoff;
-   char mac[MAC_STR_LEN];
-   uint32_t data;
-   GetAttrs((Object *)gadgets[GID_MISC_MAC], SLIDER_Level, mac, TAG_END);
-   data =((uint32_t)hex2int(mac[ 0],mac[ 1]))<<8;
-   data|=((uint32_t)hex2int(mac[ 3],mac[ 4]));
-   zz_set_reg(REG_ZZ_ETH_MAC_HI,data);
-   data =((uint32_t)hex2int(mac[ 6],mac[ 7]))<<24;
-   data|=((uint32_t)hex2int(mac[ 9],mac[10]))<<16;
-   data|=((uint32_t)hex2int(mac[12],mac[13]))<<8;
-   data|=((uint32_t)hex2int(mac[15],mac[16]));
-   zz_set_reg(REG_ZZ_ETH_MAC_LO,data);
-
-   GetAttrs((Object *)gadgets[GID_MISC_BPTON], SLIDER_Level, &bpton, TAG_END);
-   zz_set_reg(REG_ZZ_BPTON,bpton);
-   GetAttrs((Object *)gadgets[GID_MISC_BPTOFF], SLIDER_Level, &bptoff, TAG_END);
-   zz_set_reg(REG_ZZ_BPTOFF,bptoff);
-}
 uint32_t zz_get_selected_preset(void)
 {
    return zz_get_reg(REG_ZZ_PRESET_SEL);
@@ -846,49 +1056,140 @@ zz_set_apply_preset(void)
 {
    STRPTR name=NULL;
    int preset=zz_get_selected_preset();
-   switch(preset)
+   /* Read the preset's own gadget buffer (see the note where the buffers are
+    * declared: GetAttr(STRINGA_TextVal) returns an unstable pointer). */
+   if (preset >= 0 && preset < 8)
+      name = presets_buf[preset];
+
+#ifdef DEBUG_ZTOP_DSTR
    {
-      case 0:
-         GetAttrs((Object *)gadgets[GID_PRESET0], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 1:
-         GetAttrs((Object *)gadgets[GID_PRESET1], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 2:
-         GetAttrs((Object *)gadgets[GID_PRESET2], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 3:
-         GetAttrs((Object *)gadgets[GID_PRESET3], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 4:
-         GetAttrs((Object *)gadgets[GID_PRESET4], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 5:
-         GetAttrs((Object *)gadgets[GID_PRESET5], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 6:
-         GetAttrs((Object *)gadgets[GID_PRESET6], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      case 7:
-         GetAttrs((Object *)gadgets[GID_PRESET7], STRINGA_TextVal, (ULONG*)&name, TAG_END);
-         break;
-      default:
-      case 8:
-         name=NULL;
+      char dbg[220];
+      snprintf(dbg, sizeof(dbg),
+               "apply_preset: preset=%d name='%s' (buf0='%s' buf1='%s')",
+               preset, name ? (char *)name : "(null)",
+               presets_buf[0], presets_buf[1]);
+      dstr(dbg);
    }
+#endif
 
    if(name!=NULL)
    {
-//      printf("%s\n",name);
-      strcpy((char *)(zz_regs+REG_ZZ_SEL_PRESET_TXT),name);
+      /* The SEL_*_TXT windows are READ-ONLY from the Amiga (the firmware serves
+       * them), so strcpy() there never reached the other side: the firmware kept
+       * reading back its own stale buffer. Send the ADDRESS of the name instead
+       * (same channel as dstr/REG_ZZ_DEBUG) and the firmware copies it out of
+       * Amiga memory in read_preset_name(). */
+      zz_set_reg(REG_ZZ_SET_PRESET_NAME, (uint32_t)name);
    }
+}
+
+/* Phase 3: builds ztop_cfg_t from the ReAction widgets and emits the REG_ZZ_*
+ * via the portable core — the SAME logic as the ARM (b_apply_all_via_core),
+ * so that Amiga and ARM produce exactly the same register sequence. */
+static void zz_reg_write_cb(uint32_t reg, uint32_t val, void *ctx)
+{
+   (void)ctx;
+   zz_set_reg(reg, val);
+}
+/* Fills ztop_cfg_t from the ReAction widgets (a single source for the UI). */
+static void zz_fill_cfg(ztop_cfg_t *cfg)
+{
+   int i;
+
+   ztop_cfg_set_defaults(cfg);
+
+   GetAttr(LISTBROWSER_Selected, (Object *)gadgets[GID_BOOT_LIST_BOOTMODE], (ULONG *)&cfg->boot_mode);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_BOOT_SCSIBOOT], (ULONG *)&cfg->scsiboot);
+#ifdef DEBUG_ZTOP_DSTR
+   {
+      char db[220];
+      snprintf(db,sizeof(db),"BASES: Int=%08lx Util=%08lx Gfx=%08lx | gadget=%08lx",
+               (unsigned long)IntuitionBase,(unsigned long)UtilityBase,(unsigned long)GfxBase,
+               (unsigned long)gadgets[GID_BOOT_SCSIBOOT]);
+      dstr(db);
+   }
+#endif
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_BOOT_AUTOCONFIG_RAM], (ULONG *)&cfg->autoconfig_ram);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_BOOT_AUTOCONFIG_RTG], (ULONG *)&cfg->autoconfig_rtg);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_BOOT_ENABLETEST], (ULONG *)&cfg->enable_test);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_CPURAM_ENABLE], (ULONG *)&cfg->cpu_ram);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_MOUNT_SD_0x76], (ULONG *)&cfg->mount_sd_0x76);
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_MOUNT_SD_ROOT], (ULONG *)&cfg->mount_sd_root);
+   GetAttr(SLIDER_Level, (Object *)gadgets[GID_BOOT_CPU_FREQ], (ULONG *)&cfg->cpufreq);
+   GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_BOOT_LIST_KICKSTART], (ULONG *)&cfg->kickstart);
+   GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_BOOT_LIST_EXT_KICKSTART], (ULONG *)&cfg->ext_kickstart);
+
+   for (i = 0; i < 7; i++)
+      GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_SCSI0 + i], (ULONG *)&cfg->scsi_num[i]);
+   for (i = 0; i < 8; i++)
+      GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_ADF0 + i], (ULONG *)&cfg->adf_num[i]);
+
+   /* MAC: string "XX:XX:XX:XX:XX:XX" (hex2int) -> 6 bytes. Read from the
+    * gadget's own buffer (see the note where the buffers are declared). */
+   {
+      for (i = 0; i < 6; i++)
+         cfg->mac_address[i] = hex2int(mac_buf[i * 3], mac_buf[i * 3 + 1]);
+   }
+
+   GetAttr(SLIDER_Level, (Object *)gadgets[GID_MISC_BPTON], (ULONG *)&cfg->bp_ton);
+   GetAttr(SLIDER_Level, (Object *)gadgets[GID_MISC_BPTOFF], (ULONG *)&cfg->bp_toff);
+
+   cfg->monitor_switch = get_monitor_switch();
+
+   /* Info tab (parity with ARM): boot screen res, doubled cursor, arm freq */
+   GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_INFO_BOOTSCREEN_RES], (ULONG *)&screen_res_index);
+   cfg->bootscreen_resolution = screen_res_index;
+   GetAttr(CHECKBOX_Checked, (Object *)gadgets[GID_INFO_DOUBLED_CURSOR], (ULONG *)&doubled_cursor_enabled);
+   cfg->doubled_cursor = doubled_cursor_enabled;
+   GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_INFO_ARM_FREQ], (ULONG *)&arm_freq_index);
+   cfg->arm_frequency = arm_freq_index;
+
+   cfg->preset_selected = (int)zz_get_selected_preset();
+
+   GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_TIMING_FREQ], (ULONG *)&timing_freq_index);
+   cfg->timing_index = timing_freq_index;
+   cfg->timing_m = atoi(tim_m_buf);
+   cfg->timing_d = atoi(tim_d_buf);
+   for (i = 0; i < 6; i++)
+      cfg->timing_phases[i] = atoi(tim_phase_buf[i]);
+   for (i = 0; i < 5; i++)
+      cfg->timing_dividers[i] = atoi(tim_div_buf[i]);
+}
+/* Applies ONE group (tab) via the core — for the Apply X buttons. */
+void zz_set_apply_grp(zt_grp_t grp)
+{
+   /* ztop_cfg_t is ~9 KB: it MUST NOT go on the stack. The Amiga default
+    * stack is ~4 KB, so a local here overflows it and the app hangs/gurus. */
+   static ztop_cfg_t cfg;
+   zz_fill_cfg(&cfg);
+#ifdef DEBUG_ZTOP_DSTR
+   {
+      char d[230];
+      snprintf(d,sizeof(d),
+         "fill: grp=%d preset=%d bm=%d scsi=%d autocR=%d autocT=%d cpuR=%d test=%d m76=%d mroot=%d ks=%d eks=%d fq=%d",
+         (int)grp, cfg.preset_selected, cfg.boot_mode, cfg.scsiboot, cfg.autoconfig_ram,
+         cfg.autoconfig_rtg, cfg.cpu_ram, cfg.enable_test, cfg.mount_sd_0x76,
+         cfg.mount_sd_root, cfg.kickstart, cfg.ext_kickstart, cfg.cpufreq);
+      dstr(d);
+   }
+#endif
+   ztop_cfg_emit_group(&cfg, grp, zz_reg_write_cb, NULL);
+}
+void zz_set_apply_all_via_core(void)
+{
+   static ztop_cfg_t cfg;
+   zz_fill_cfg(&cfg);
+   ztop_cfg_emit_regs(&cfg, zz_reg_write_cb, NULL);
 }
 
 void zz_set_apply_all(void)
 {
-   zz_set_apply_bootmode();
-   zz_set_apply_scsi();
-   zz_set_apply_misc();
+   /* Phase 3: same as the ARM b_apply_all_action -> b_apply_all_via_core,
+    * we emit all the REG_ZZ_* from the portable core (a single source
+    * of truth shared with the ARM). As the Amiga has no SD, the shell
+    * keeps the write of the preset NAME (REG_ZZ_SEL_PRESET_TXT), just
+    * as the ARM keeps its SD persistence (write_env_files). */
+   zz_set_apply_all_via_core();
    zz_set_apply_preset();
 
    zz_set_reg(REG_ZZ_APPLY_ALL, 0x55AA);
@@ -920,8 +1221,10 @@ void init_measures(void)
 }
 unsigned int num_kickstarts=0,num_ext_kickstarts=0;
 unsigned int num_scsis=0;
+unsigned int num_adfs=0;
 void refresh_zz_info(struct Window *win)
 {
+   char dbg[128];
    int i;
    int emulation_used;
    int jit_enable;
@@ -940,13 +1243,18 @@ void refresh_zz_info(struct Window *win)
    uint32_t beta,alfa;
    int bpton;
    int bptoff;
-   char mac[MAC_STR_LEN];
    int selected_preset;
 
    uint32_t fwrev = zz_get_reg(REG_ZZ_FW_VERSION);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: enter");
+   #endif
 
    int fwrev_major = fwrev>>8;
    int fwrev_minor = fwrev&0xff;
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: fwrev ok");
+   #endif
 #ifdef UAETEST
    SetWindowTitles(win,Z3660_ZTOP_VERSION_MAJOR " UAETEST",(CONST_STRPTR)-1);
 #else
@@ -1004,18 +1312,29 @@ void refresh_zz_info(struct Window *win)
    autoconfig_rtg=zz_get_autoconfig_rtg_enable();
    kickstart=zz_get_selected_kickstart();
    ext_kickstart=zz_get_selected_ext_kickstart();
+   /* REG_ZZ_SCSI_SEL_* holds the DISPLAY index (0="Disabled", 1=hdf0, ...),
+    * exactly what the ARM writes (write_rtg_register(..., selected_item)).
+    * Do NOT add +1 here or every selector shows one entry too high. */
    for(i=0;i<7;i++)
-      scsi[i]=zz_get_selected_scsi(i)+1;
+      scsi[i]=zz_get_selected_scsi(i);
+   for(i=0;i<8;i++)
+      adf[i]=zz_get_selected_adf(i);
    bpton=zz_get_bpton();
    bptoff=zz_get_bptoff();
-   zz_get_mac(mac);
+   zz_get_mac(mac_buf);
    selected_preset=(int)zz_get_selected_preset();
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: basics read");
+   #endif
 
 #ifndef UAETEST
-   for(i=0;i<10;i++)
+   for(i=0;i<KICK_MAX+1;i++)
    {
       int j=0;
       zz_set_selected_kickstart_txt(i);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: kickstarts start");
+   #endif
       while(1)
       {
          uint32_t data=*((volatile uint32_t*)(zz_regs+REG_ZZ_SEL_KS_TXT+j));
@@ -1035,7 +1354,9 @@ void refresh_zz_info(struct Window *win)
          kickstarts[i][j++]=ll;
          if(ll==0)
             break;
-//         printf("%c%c%c%c",hh,hl,lh,ll);
+         /* Bounded: if the card's window has no NUL byte (firmware did not fill
+          * it) the loop would run away and write past kickstarts[i]. */
+         if(j>CATALOG_LEN-5) { kickstarts[i][CATALOG_LEN-1]=0; break; }
       }
       num_kickstarts=i;
 //      printf(" / %s\n",kickstarts[i]);
@@ -1045,7 +1366,7 @@ void refresh_zz_info(struct Window *win)
          kickstarts[i][j++]='\0';
          kickstarts[i][j]='\0';
          i++;
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             kickstarts[i][0]='\0';
             kickstarts[i][1]='\0';
@@ -1059,7 +1380,7 @@ void refresh_zz_info(struct Window *win)
       {
          kickstarts[i][j++]='\0';
          kickstarts[i][j]='\0';
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             kickstarts[i][0]='\0';
             kickstarts[i][1]='\0';
@@ -1072,7 +1393,7 @@ void refresh_zz_info(struct Window *win)
       else if(j==3)
       {
          kickstarts[i][j]='\0';
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             kickstarts[i][0]='\0';
             kickstarts[i][1]='\0';
@@ -1096,10 +1417,13 @@ void refresh_zz_info(struct Window *win)
 #endif
 
 #ifndef UAETEST
-   for(i=0;i<10;i++)
+   for(i=0;i<KICK_MAX+1;i++)
    {
       int j=0;
       zz_set_selected_ext_kickstart_txt(i);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: ext_kickstarts start");
+   #endif
       while(1)
       {
          uint32_t data=*((volatile uint32_t*)(zz_regs+REG_ZZ_SEL_KS_TXT+j));
@@ -1119,7 +1443,7 @@ void refresh_zz_info(struct Window *win)
          ext_kickstarts[i][j++]=ll;
          if(ll==0)
             break;
-//         printf("%c%c%c%c",hh,hl,lh,ll);
+         if(j>CATALOG_LEN-5) { ext_kickstarts[i][CATALOG_LEN-1]=0; break; }
       }
       num_ext_kickstarts=i;
 //      printf(" / %s\n",ext_kickstarts[i]);
@@ -1129,7 +1453,7 @@ void refresh_zz_info(struct Window *win)
          ext_kickstarts[i][j++]='\0';
          ext_kickstarts[i][j]='\0';
          i++;
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             ext_kickstarts[i][0]='\0';
             ext_kickstarts[i][1]='\0';
@@ -1144,7 +1468,7 @@ void refresh_zz_info(struct Window *win)
          ext_kickstarts[i][j++]='\0';
          ext_kickstarts[i][j]='\0';
          i++;
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             ext_kickstarts[i][0]='\0';
             ext_kickstarts[i][1]='\0';
@@ -1158,7 +1482,7 @@ void refresh_zz_info(struct Window *win)
       {
          ext_kickstarts[i][j]='\0';
          i++;
-         while(i<10)
+         while(i<KICK_MAX+1)
          {
             ext_kickstarts[i][0]='\0';
             ext_kickstarts[i][1]='\0';
@@ -1193,11 +1517,26 @@ void refresh_zz_info(struct Window *win)
    scsis[0][9]='\0';
    scsis[0][10]='\0';
    scsis[0][11]='\0';
+   adfs[0][0]='D';
+   adfs[0][1]='i';
+   adfs[0][2]='s';
+   adfs[0][3]='a';
+   adfs[0][4]='b';
+   adfs[0][5]='l';
+   adfs[0][6]='e';
+   adfs[0][7]='d';
+   adfs[0][8]='\0';
+   adfs[0][9]='\0';
+   adfs[0][10]='\0';
+   adfs[0][11]='\0';
 #ifndef UAETEST
-   for(i=1;i<21;i++)
+   for(i=1;i<HDF_MAX+1;i++)
    {
       int j=0;
       zz_set_selected_scsi_txt(i-1);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: scsi start");
+   #endif
       while(1)
       {
          uint32_t data=*((volatile uint32_t*)(zz_regs+REG_ZZ_SEL_SCSI_TXT+j));
@@ -1217,6 +1556,7 @@ void refresh_zz_info(struct Window *win)
          scsis[i][j++]=ll;
          if(ll==0)
             break;
+         if(j>CATALOG_LEN-5) { scsis[i][CATALOG_LEN-1]=0; break; }
       }
          num_scsis=i;
       if(j==1)
@@ -1225,7 +1565,7 @@ void refresh_zz_info(struct Window *win)
          scsis[i][j++]='\0';
          scsis[i][j]='\0';
          i++;
-         while(i<21)
+         while(i<HDF_MAX+1)
          {
             scsis[i][0]='\0';
             scsis[i][1]='\0';
@@ -1240,7 +1580,7 @@ void refresh_zz_info(struct Window *win)
          scsis[i][j++]='\0';
          scsis[i][j]='\0';
          i++;
-         while(i<21)
+         while(i<HDF_MAX+1)
          {
             scsis[i][0]='\0';
             scsis[i][1]='\0';
@@ -1254,7 +1594,7 @@ void refresh_zz_info(struct Window *win)
       {
          scsis[i][j]='\0';
          i++;
-         while(i<21)
+         while(i<HDF_MAX+1)
          {
             scsis[i][0]='\0';
             scsis[i][1]='\0';
@@ -1278,11 +1618,96 @@ void refresh_zz_info(struct Window *win)
 #endif
 
 #ifndef UAETEST
+   for(i=1;i<ADF_MAX+1;i++) /* adfs[0] = "Disabled"; 1..ADF_MAX = the ADF list from the catalog */
+   {
+      int j=0;
+      zz_set_selected_adf_txt(i-1);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: adf start");
+   #endif
+      while(1)
+      {
+         uint32_t data=*((volatile uint32_t*)(zz_regs+REG_ZZ_SEL_ADF_TXT+j));
+         char hh=data>>24;
+         char hl=data>>16;
+         char lh=data>>8;
+         char ll=data;
+         adfs[i][j++]=hh;
+         if(hh==0)
+            break;
+         adfs[i][j++]=hl;
+         if(hl==0)
+            break;
+         adfs[i][j++]=lh;
+         if(lh==0)
+            break;
+         adfs[i][j++]=ll;
+         if(ll==0)
+            break;
+         if(j>CATALOG_LEN-5) { adfs[i][CATALOG_LEN-1]=0; break; }
+      }
+      num_adfs=i;
+      if(j==1)
+      {
+         adfs[i][j++]='\0';
+         adfs[i][j++]='\0';
+         adfs[i][j]='\0';
+         i++;
+         while(i<ADF_MAX+1)
+         {
+            adfs[i][0]='\0';
+            adfs[i][1]='\0';
+            adfs[i][2]='\0';
+            adfs[i][3]='\0';
+            i++;
+         }
+         break;
+      }
+      else if(j==2)
+      {
+         adfs[i][j++]='\0';
+         adfs[i][j]='\0';
+         i++;
+         while(i<ADF_MAX+1)
+         {
+            adfs[i][0]='\0';
+            adfs[i][1]='\0';
+            adfs[i][2]='\0';
+            adfs[i][3]='\0';
+            i++;
+         }
+         break;
+      }
+      else if(j==3)
+      {
+         adfs[i][j]='\0';
+         i++;
+         while(i<ADF_MAX+1)
+         {
+            adfs[i][0]='\0';
+            adfs[i][1]='\0';
+            adfs[i][2]='\0';
+            adfs[i][3]='\0';
+            i++;
+         }
+         break;
+      }
+   }
+#else
+   adfs[0][0]='D'; adfs[0][1]='i'; adfs[0][2]='s'; adfs[0][3]='a';
+   adfs[0][4]='b'; adfs[0][5]='l'; adfs[0][6]='e'; adfs[0][7]='d';
+   adfs[0][8]='\0';
+#endif
+
+#ifndef UAETEST
    for(i=0;i<8;i++)
    {
       int j=0;
       int k;
       zz_set_selected_preset_txt(i);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: presets start");
+   #endif
       while(1)
       {
          uint32_t data=*((volatile uint32_t*)(zz_regs+REG_ZZ_SEL_PRESET_TXT+j));
@@ -1302,8 +1727,7 @@ void refresh_zz_info(struct Window *win)
          presets[i][j++]=ll;
          if(ll==0)
             break;
-         if(j>48)
-         break;
+         if(j>CATALOG_LEN-5) { presets[i][CATALOG_LEN-1]=0; break; }
       }
       for(k=j;k<4;k++)
          presets[i][k]='\0';
@@ -1334,6 +1758,9 @@ void refresh_zz_info(struct Window *win)
    SetAttrs(gadgets[GID_BOOT_CPU_FREQ], SLIDER_Level, cpu_freq, TAG_END);
 
    snprintf(txt_buf, sizeof(txt_buf), "%d.%02d", fwrev_major, fwrev_minor);
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("rzi: widget updates start");
+   #endif
    SetAttrs(gadgets[GID_INFO_FWVER], STRINGA_TextVal, txt_buf, TAG_END);
 
    snprintf(txt_buf, sizeof(txt_buf), "%.1f", t.m_filt);
@@ -1438,7 +1865,7 @@ void refresh_zz_info(struct Window *win)
 
    SetAttrs(gadgets[GID_MISC_BPTON], SLIDER_Level, bpton, TAG_END);
    SetAttrs(gadgets[GID_MISC_BPTOFF], SLIDER_Level, bptoff, TAG_END);
-   SetAttrs(gadgets[GID_MISC_MAC], STRINGA_TextVal, mac, TAG_END);
+   SetAttrs(gadgets[GID_MISC_MAC], STRINGA_TextVal, mac_buf, TAG_END);
 
 #define SCSI_LABELS(A) SetAttrs(gadgets[GID_SCSI ## A], CHOOSER_Selected, scsi[A],\
                          CHOOSER_Labels, scsis_list,\
@@ -1451,6 +1878,49 @@ void refresh_zz_info(struct Window *win)
    SCSI_LABELS(4);
    SCSI_LABELS(5);
    SCSI_LABELS(6);
+
+   /* ADF selectors: same refresh as SCSI — without it the ADF choosers keep
+    * their initial Active=0 and every ADF shows "Disabled". */
+#define ADF_LABELS(A) SetAttrs(gadgets[GID_ADF ## A], CHOOSER_Selected, adf[A],\
+                        CHOOSER_Labels, adfs_list,\
+                               CHOOSER_MaxLabels, num_adfs,\
+                               TAG_END);
+   ADF_LABELS(0);
+   ADF_LABELS(1);
+   ADF_LABELS(2);
+   ADF_LABELS(3);
+   ADF_LABELS(4);
+   ADF_LABELS(5);
+   ADF_LABELS(6);
+   ADF_LABELS(7);
+
+   /* Info tab: the three Info widgets must reflect the values in use (read back
+    * from the card's registers, seeded by the firmware from config), not stay
+    * on their initial item 0 (800x600 / off / 667). */
+   screen_res_index = (int)zz_get_reg(REG_ZZ_BOOTSCREEN_RES);
+   SetAttrs(gadgets[GID_INFO_BOOTSCREEN_RES], CHOOSER_Selected, screen_res_index,
+                                       CHOOSER_Labels, screen_res_list,
+                                       CHOOSER_MaxLabels, NUM_SCREEN_RES,
+                                       TAG_END);
+
+   doubled_cursor_enabled = (int)zz_get_reg(REG_ZZ_DOUBLED_CURSOR);
+   SetAttrs(gadgets[GID_INFO_DOUBLED_CURSOR], CHECKBOX_Checked,
+                                       doubled_cursor_enabled ? TRUE : FALSE,
+                                       TAG_END);
+
+   arm_freq_index = (int)zz_get_arm_freq();
+   SetAttrs(gadgets[GID_INFO_ARM_FREQ], CHOOSER_Selected, arm_freq_index,
+                                       CHOOSER_Labels, arm_freq_list,
+                                       CHOOSER_MaxLabels, NUM_ARM_FREQS,
+                                       TAG_END);
+
+   /* Timings tab: the frequency chooser must start on the timing in use
+    * (REG_ZZ_TIMING_INDEX, seeded by the firmware from cd[]), not on item 0. */
+   timing_freq_index = (int)zz_get_timing_index();
+   SetAttrs(gadgets[GID_TIMING_FREQ], CHOOSER_Selected, timing_freq_index,
+                                      CHOOSER_Labels, timing_freqs_list,
+                                      CHOOSER_MaxLabels, NUM_TIMING_FREQS,
+                                      TAG_END);
 
    switch(selected_preset)
    {
@@ -1482,6 +1952,9 @@ void refresh_zz_info(struct Window *win)
       for(i=0;i<REFRESH_COUNT;i++)
          RefreshGadgets(gadgets[table_refresh[i]], win, NULL);
    }
+   #ifdef DEBUG_ZTOP_DSTR
+   dstr("main: refresh_zz_info done");
+   #endif
 }
 
 ULONG zz_perform_memtest(uint32_t offset, int rep)
@@ -2037,6 +2510,131 @@ ULONG zz_perform_memtest_multi(void) {
 
    return 0;
 }
+
+/* Recompute the read-only ns / MHz columns of the Timings page, mirroring the
+ * ARM ZTop ns_repaint(): base = 200*M/D; MHz[i]=base/div[i]; ns[i]=
+ * 1000*div[i]/base/360*phase[i], shown only when valid (base 800..1600, each
+ * freq < 200 MHz, phase_ns < 100). */
+/* Timing values currently shown in the Timings tab (M/D/phase/divider). */
+
+/* Fill the Timings widgets (M/D/phase/div) from the card's REG_ZZ_TIMING_*
+ * registers. The firmware seeds them from its cd[] (at boot and whenever the
+ * frequency index is written), so this mirrors the ARM ns_repaint()/textedits
+ * which read their own cd[timing_selected]. */
+void ztop_timings_load(struct Window *win)
+{
+   int i;
+   uint32_t v;
+
+   /* Write straight into each gadget's own STRINGA_Buffer so the class keeps
+    * using that memory as the current value (the same storage the reads use). */
+   v = zz_get_reg(REG_ZZ_TIMING_M);
+   snprintf(tim_m_buf, sizeof(tim_m_buf), "%d", (int)v);
+   SetGadgetAttrs(gadgets[GID_TIMING_M], win, NULL, STRINGA_TextVal, (ULONG)tim_m_buf, TAG_DONE);
+   v = zz_get_reg(REG_ZZ_TIMING_D);
+   snprintf(tim_d_buf, sizeof(tim_d_buf), "%d", (int)v);
+   SetGadgetAttrs(gadgets[GID_TIMING_D], win, NULL, STRINGA_TextVal, (ULONG)tim_d_buf, TAG_DONE);
+
+   for (i = 0; i < 6; i++) {
+      v = zz_get_reg(REG_ZZ_TIMING_PHASE_0 + 4 * i);
+      snprintf(tim_phase_buf[i], sizeof(tim_phase_buf[i]), "%d", (int)v);
+      SetGadgetAttrs(gadgets[GID_TIMING_PHASE_0 + i], win, NULL,
+                     STRINGA_TextVal, (ULONG)tim_phase_buf[i], TAG_DONE);
+   }
+   for (i = 0; i < 5; i++) {
+      v = zz_get_reg(REG_ZZ_TIMING_DIV_0 + 4 * i);
+      snprintf(tim_div_buf[i], sizeof(tim_div_buf[i]), "%d", (int)v);
+      SetGadgetAttrs(gadgets[GID_TIMING_DIV_0 + i], win, NULL,
+                     STRINGA_TextVal, (ULONG)tim_div_buf[i], TAG_DONE);
+   }
+}
+
+/* Read the Timings M/D/phase/divider widgets into the card registers. Used by
+ * the per-field GADGETUP handler. Reads the gadget buffers directly (a stable
+ * read, see the note where the buffers are declared). */
+void zz_fill_timings_from_widgets(void)
+{
+   int v, i;
+   v = atoi(tim_m_buf); zz_set_reg(REG_ZZ_TIMING_M, v);
+   v = atoi(tim_d_buf); zz_set_reg(REG_ZZ_TIMING_D, v);
+   for (i = 0; i < 6; i++) {
+      v = atoi(tim_phase_buf[i]);
+      zz_set_reg(REG_ZZ_TIMING_PHASE_0 + 4 * i, v);
+   }
+   for (i = 0; i < 5; i++) {
+      v = atoi(tim_div_buf[i]);
+      zz_set_reg(REG_ZZ_TIMING_DIV_0 + 4 * i, v);
+   }
+}
+
+void ztop_timings_recompute(struct Window *win)
+{
+   float base_MHz, phase_f;
+   int m, d;
+   /* Result / read-only columns are written straight into the gadgets' own
+    * STRINGA_Buffer (a stable, always-valid string; see the buffers' note). */
+   char *tbase = tim_base_buf;
+   char (*tmhz)[16] = tim_mhz_buf;
+   char (*tns)[16] = tim_ns_buf;
+   int i;
+   int base_ok = 1;
+   int apply_ok = 1;
+
+   m = atoi(tim_m_buf);
+   d = atoi(tim_d_buf);
+
+   if (d <= 0) { base_MHz = 0; base_ok = 0; }
+   else {
+      base_MHz = 200.0f * m / d;
+      if (base_MHz < 800.0f || base_MHz > 1600.0f) { base_MHz = 0; base_ok = 0; }
+   }
+
+   if (base_ok) snprintf(tbase, sizeof(tim_base_buf), "= %5.2f MHz    ", base_MHz);
+   else         strcpy(tbase, "= ----- MHz    ");
+   /* Fixed width so the trailing spaces always wipe the previous value. */
+   while (strlen(tbase) < 15) strcat(tbase, " ");
+   SetGadgetAttrs(gadgets[GID_TIMING_BASE], win, NULL,
+                  GA_Text, (ULONG)tbase, TAG_DONE);
+
+   for (i = 0; i < 5; i++) {
+      int phase, div;
+      phase = atoi(tim_phase_buf[i]);
+      div = atoi(tim_div_buf[i]);
+
+      /* MHz column: no trailing spaces -- the box has its own buffer and the
+       * whole string is replaced each time. Trailing spaces only made the text
+       * wider than the cell, so it got clipped to "0.00". */
+      if (base_ok && div > 0 && (base_MHz / div) < 200.0f)
+         snprintf(tmhz[i], sizeof(tmhz[i]), "%5.2f", base_MHz / div);
+      else
+         snprintf(tmhz[i], sizeof(tmhz[i]), "-----");
+      SetGadgetAttrs(gadgets[GID_TIMING_MHZ_0 + i], win, NULL,
+                     STRINGA_TextVal, (ULONG)tmhz[i], TAG_DONE);
+
+      /* ns column */
+      if (base_ok) phase_f = 1000.0f * div / base_MHz / 360.0f * phase;
+      else         phase_f = 1000.0f;
+      if (phase_f < 100.0f && base_ok && div > 0 && (base_MHz / div) < 200.0f)
+         snprintf(tns[i], sizeof(tns[i]), "%+5.1f", phase_f);
+      else
+         snprintf(tns[i], sizeof(tns[i]), "----");
+      SetGadgetAttrs(gadgets[GID_TIMING_NS_0 + i], win, NULL,
+                     STRINGA_TextVal, (ULONG)tns[i], TAG_DONE);
+   }
+   /* Enable the Apply Timings button only when every row is valid, mirroring the
+    * ARM ns_repaint() (apply_timings_button_enabled). */
+   for (i = 0; i < 5 && apply_ok; i++) {
+      int phase, div;
+      phase = atoi(tim_phase_buf[i]);
+      div = atoi(tim_div_buf[i]);
+      if (!base_ok || div <= 0 || (base_MHz / div) >= 200.0f)
+         apply_ok = 0;
+      else if ((1000.0f * div / base_MHz / 360.0f * phase) >= 100.0f)
+         apply_ok = 0;
+   }
+   apply_timings_button_enabled = (base_ok && apply_ok);
+}
+
 VOID handleGadgetEvent(struct Window *win,int gad, UWORD code)
 {
    switch (gad)
@@ -2095,7 +2693,7 @@ VOID handleGadgetEvent(struct Window *win,int gad, UWORD code)
          break;
       }
       case GID_BOOT_BTN_APPLY_BOOTMODE: {
-         zz_set_apply_bootmode();
+         zz_set_apply_grp(ZT_GRP_BOOT);
          zz_set_apply_preset();
          zz_set_reg(REG_ZZ_APPLY_BOOTMODE, 0x55AA);
          break;
@@ -2105,21 +2703,31 @@ VOID handleGadgetEvent(struct Window *win,int gad, UWORD code)
          break;
       }
       case GID_SCSI_BTN_APPLY_SCSI: {
-         zz_set_apply_scsi();
+         zz_set_apply_grp(ZT_GRP_SCSI);
          zz_set_apply_preset();
          zz_set_reg(REG_ZZ_APPLY_SCSI, 0x55AA);
          break;
       }
+      case GID_ADF_BTN_APPLY_ADF: {
+         zz_set_apply_grp(ZT_GRP_ADF);
+         zz_set_apply_preset();
+         zz_set_reg(REG_ZZ_APPLY_ADF, 0x55AA);
+         break;
+      }
       case GID_MISC_BTN_APPLY_MISC: {
-         zz_set_apply_misc();
+         zz_set_apply_grp(ZT_GRP_MISC);
          zz_set_apply_preset();
          zz_set_reg(REG_ZZ_APPLY_MISC, 0x55AA);
          break;
       }
+      case GID_INFO_BTN_APPLY_INFO: {
+         zz_set_apply_grp(ZT_GRP_INFO);
+         zz_set_apply_preset();
+         zz_set_reg(REG_ZZ_APPLY_INFO, 0x55AA);
+         break;
+      }
       case GID_PRESET_BTN_APPLY_PRESET: {
-         zz_set_apply_bootmode();
-         zz_set_apply_scsi();
-         zz_set_apply_misc();
+         zz_set_apply_grp(ZT_GRP_PRESET);
          zz_set_apply_preset();
          zz_set_reg(REG_ZZ_APPLY_PRESET, 0x55AA);
          break;
@@ -2130,6 +2738,7 @@ VOID handleGadgetEvent(struct Window *win,int gad, UWORD code)
       }
       case GID_BOOT_BTN_APPLY_ALL:
       case GID_SCSI_BTN_APPLY_ALL:
+      case GID_ADF_BTN_APPLY_ALL:
       case GID_MISC_BTN_APPLY_ALL:
       case GID_PRESET_BTN_APPLY_ALL: {
          zz_set_apply_all();
@@ -2197,6 +2806,67 @@ VOID handleGadgetEvent(struct Window *win,int gad, UWORD code)
       }
       case GID_MISC_BPTOFF: {
          zz_set_bptoff(code);
+         break;
+      }
+      /* --- ZTop timings: each change writes its REG_ZZ_TIMING_* immediately and
+       * recomputes the ns / MHz columns (like the ARM ns_repaint). The Apply button
+       * triggers REG_ZZ_APPLY_TIMINGS (the firmware applies). --- */
+      case GID_TIMING_FREQ: {
+         timing_freq_index = code;
+         zz_set_reg(REG_ZZ_TIMING_INDEX, timing_freq_index);
+         /* The firmware re-seeds the timing registers with the picked cd[] entry;
+          * read them back to fill the M/D/phase/divider widgets (parity with the
+          * ARM, which loads them from its own cd[]). */
+         ztop_timings_load(win);
+         ztop_timings_recompute(win);
+         break;
+      }
+      case GID_TIMING_M:
+      case GID_TIMING_D:
+      case GID_TIMING_PHASE_0:
+      case GID_TIMING_PHASE_1:
+      case GID_TIMING_PHASE_2:
+      case GID_TIMING_PHASE_3:
+      case GID_TIMING_PHASE_4:
+      case GID_TIMING_PHASE_5:
+      case GID_TIMING_DIV_0:
+      case GID_TIMING_DIV_1:
+      case GID_TIMING_DIV_2:
+      case GID_TIMING_DIV_3:
+      case GID_TIMING_DIV_4: {
+         zz_fill_timings_from_widgets();
+         ztop_timings_recompute(win);
+         break;
+      }
+      case GID_TIMING_BTN_APPLY: {
+         if (apply_timings_button_enabled)
+            zz_set_reg(REG_ZZ_APPLY_TIMINGS, 0x55AA);
+         break;
+      }
+      case GID_TIMING_BTN_APPLY_ALL: {
+         /* Mirrors the ARM b_apply_all_timings (disabled with Apply Timings). */
+         if (apply_timings_button_enabled)
+            zz_set_apply_all();
+         break;
+      }
+      /* Tab change: the ClickTab already switches the ReAction page; we
+       * only synchronize the portable navigation model (ztop_nav) with what
+       * the user has selected. In the WMHI_GADGETUP event of a
+       * ClickTab, `code` is the index of the pressed tab (0-based). Labels:
+       * Info=0, Boot=1, SCSI=2, ADF=3, Misc=4, Preset=5, Timings=6, so
+       * zt_tab_t (=1..7) = code + 1. */
+      case GID_CLICKTAB: {
+         zt_tab_t t = (zt_tab_t)(code + ZT_TAB_INFO); /* 0..6 -> 1..7 */
+         if (ztop_nav_valid(t))
+            ztop_nav_set(t);
+         /* Entering the Timings tab: load the current timing values from the
+          * card registers (seeded by the firmware from cd[]). */
+         if (t == ZT_TAB_TIMINGS) {
+            GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_TIMING_FREQ], (ULONG *)&timing_freq_index);
+            zz_set_reg(REG_ZZ_TIMING_INDEX, timing_freq_index);
+            ztop_timings_load(win);
+            ztop_timings_recompute(win);
+         }
          break;
       }
       case GID_PRESET_CB0:
@@ -2286,6 +2956,33 @@ int main(void)
    ztop_log_open();
    ztop_log("main: start");
 
+   /* Global bases required by reaction.lib (GetAttrsA/SetAttrsA reference
+    * _IntuitionBase and _UtilityBase directly). SysBase is provided by exec. */
+   if (!(UtilityBase = OpenLibrary((CONST_STRPTR)"utility.library", 0L))) {
+      ztop_log("main: OpenLibrary utility.library failed");
+      errorMessage("Requires utility.library");
+      ztop_log_close();
+      return 0;
+   }
+   if (!(IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 0L))) {
+      ztop_log("main: OpenLibrary intuition.library failed");
+      errorMessage("Requires intuition.library");
+      ztop_log_close();
+      return 0;
+   }
+   if (!(GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 0L))) {
+      ztop_log("main: OpenLibrary graphics.library failed");
+      errorMessage("Requires graphics.library");
+      ztop_log_close();
+      return 0;
+   }
+   ztop_log("main: intuition/utility/graphics opened");
+
+   /* Point the catalog pointer arrays at their writable buffers (they are
+    * filled by the load loops that run inside refresh_zz_info, before the
+    * choosers are created). */
+   init_catalogs();
+
    if (!(ExpansionBase = (struct Library*)OpenLibrary((CONST_STRPTR)"expansion.library",0L))) {
       ztop_log("main: OpenLibrary expansion.library failed");
       errorMessage("Requires expansion.library");
@@ -2305,7 +3002,7 @@ int main(void)
 //         errorMessage("Z3660 not found. Looking at $10000000 if it is there...\n");
          new_zz_cd = (struct ConfigDev*)malloc(sizeof(struct ConfigDev));
          memset(new_zz_cd, 0, sizeof(struct ConfigDev));
-         while(last_CD=FindConfigDev(last_CD,-1L,-1L)) /* search for all ConfigDevs */
+         while((last_CD=FindConfigDev(last_CD,-1L,-1L))) /* search for all ConfigDevs */
          {
             if(last_CD->cd_Node.ln_Succ==NULL)
             {
@@ -2429,13 +3126,17 @@ int main(void)
 
    ztop_log("main: before ChooserLabelsA scsis");
    scsis_list = ChooserLabelsA((STRPTR *)scsis);
+   adfs_list = ChooserLabelsA((STRPTR *)adfs);
+   timing_freqs_list = ChooserLabelsA((STRPTR *)timing_freqs);
+   screen_res_list = ChooserLabelsA((STRPTR *)screen_res_names);
+   arm_freq_list = ChooserLabelsA((STRPTR *)arm_freq_names);
    ztop_log_ptr("main: scsis_list", scsis_list);
    ztop_log("main: chooser labels created");
 
    if ( AppPort = CreateMsgPort() )
    {
       ztop_log("main: AppPort created");
-      struct List *tablabels = ClickTabs("Info","Boot","SCSI","Misc","Preset", NULL);
+      struct List *tablabels = ClickTabs("Info","Boot","SCSI","ADF","Misc","Preset","Timings", NULL);
       if (tablabels)
       {
          ztop_log("main: tab labels created");
@@ -2455,7 +3156,7 @@ int main(void)
             WA_NewLookMenus, TRUE,
             WINDOW_NewMenu, mainmenu,
             WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW |
-                      IDCMP_VANILLAKEY | SLIDERIDCMP | STRINGIDCMP |
+                      IDCMP_VANILLAKEY | IDCMP_RAWKEY | SLIDERIDCMP | STRINGIDCMP |
                       BUTTONIDCMP,
             WA_Flags, WFLG_SIMPLE_REFRESH,
             WINDOW_IconifyGadget, TRUE,
@@ -2593,6 +3294,7 @@ int main(void)
 
                               LAYOUT_AddChild, HLayoutObject,
                                  SPACE,
+                                 SPACE,
                                  LAYOUT_AddChild, gadgets[GID_INFO_JIT] = CheckBoxObject,
                                     GA_ID, GID_INFO_JIT,
                                     GA_RelVerify, TRUE,
@@ -2608,10 +3310,61 @@ int main(void)
 
                         LayoutEnd,
 
+                        SPACE,
+                        SPACE,
+
+                        /* Info configuration (parity with ARM tab Info):
+                           row 1: Boot Screen Res. + ARM Freq.
+                           row 2: Doubled Cursor (with a filler label).
+                           row 3: Mon. Switch CTS + CTS act. level
+                           row 4: Mon. Switch SEL + SEL act. level
+                           then the two Mon. Switch rows. */
+                        LAYOUT_AddChild, HGroupObject,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_INFO_BOOTSCREEN_RES] = ChooserObject,
+                              GA_ID, GID_INFO_BOOTSCREEN_RES,
+                              GA_RelVerify, TRUE,
+                              CHOOSER_Labels, screen_res_list,
+                              CHOOSER_Selected, 0,
+                              CHOOSER_PopUp, TRUE,
+                              CHOOSER_DropDown, FALSE,
+                              CHOOSER_AutoFit, FALSE,
+                           ChooserEnd,
+                           CHILD_NominalSize, TRUE,
+                           CHILD_Label, LabelObject, LABEL_Text, "Boot Screen Res.", LabelEnd,
+                           CHILD_WeightedHeight, 0,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_INFO_ARM_FREQ] = ChooserObject,
+                              GA_ID, GID_INFO_ARM_FREQ,
+                              GA_RelVerify, TRUE,
+                              CHOOSER_Labels, arm_freq_list,
+                              CHOOSER_Selected, 0,
+                              CHOOSER_PopUp, TRUE,
+                              CHOOSER_DropDown, FALSE,
+                              CHOOSER_AutoFit, FALSE,
+                           ChooserEnd,
+                           CHILD_NominalSize, TRUE,
+                           CHILD_Label, LabelObject, LABEL_Text, "ARM Freq. (MHz)", LabelEnd,
+                           CHILD_WeightedHeight, 0,
+                        LayoutEnd,
+
+                        SPACE,
+
+                        /* Doubled Cursor on its own row; the filler label keeps it
+                         * on the same column as Boot Screen Res. above. */
+                        LAYOUT_AddChild, HGroupObject,
+                           LAYOUT_AddChild, gadgets[GID_INFO_DOUBLED_CURSOR] = CheckBoxObject,
+                              GA_ID, GID_INFO_DOUBLED_CURSOR,
+                              GA_RelVerify, TRUE,
+                              GA_Text, "  Doubled Cursor",
+                              CHECKBOX_TextPlace, PLACETEXT_LEFT,
+                           CheckBoxEnd,
+                           CHILD_WeightedWidth, 0,
+                        LayoutEnd,
+
                         LAYOUT_AddChild, HLayoutObject,
 
                            LAYOUT_AddChild, gadgets[GID_ALIGN3_1] = VLayoutObject,
-                              SPACE,
 
                               LAYOUT_AddChild, gadgets[GID_ALIGN6_1] = HGroupObject,
                                  SPACE,
@@ -2647,9 +3400,6 @@ int main(void)
                            LAYOUT_AddChild, gadgets[GID_ALIGN3_2] = VLayoutObject,
                               LAYOUT_AddChild, HGroupObject,
                                  SPACE,
-                              LayoutEnd,
-                              LAYOUT_AddChild, HGroupObject,
-                                 SPACE,
                                  LAYOUT_AddChild, gadgets[GID_INFO_CTS_ACT_LEVEL] = CheckBoxObject,
                                     GA_ID, GID_INFO_CTS_ACT_LEVEL,
                                     GA_RelVerify, TRUE,
@@ -2683,6 +3433,9 @@ int main(void)
                            LayoutEnd,
                         LayoutEnd,
 
+                        SPACE,
+                        SPACE,
+
                         LAYOUT_AddChild, HGroupObject,
 
                            LAYOUT_AddChild, gadgets[GID_INFO_LPF] = SliderObject,
@@ -2700,11 +3453,23 @@ int main(void)
                            SliderEnd,
                            Label("Audio Lowpass Filter"),
                            CHILD_WeightedHeight, 0,
+                           CHILD_MaxWidth, 280,
                         LayoutEnd,
 
                         SPACE,
 
                         LAYOUT_AddChild, HGroupObject,
+                           SPACE,
+                           /* Apply Info sits just before Hard Reboot. */
+                           LAYOUT_AddChild, gadgets[GID_INFO_BTN_APPLY_INFO] = ButtonObject,
+                              GA_ID, GID_INFO_BTN_APPLY_INFO,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 48,
+                              GA_Width,  40,
+                              GA_Height, 14,
+                              GA_Text, "Apply Info",
+                           ButtonEnd,
+                           CHILD_WeightedWidth, 0,
                            SPACE,
                            LAYOUT_AddChild, gadgets[GID_INFO_BTN_HARDREBOOT] = ButtonObject,
                               GA_ID, GID_INFO_BTN_HARDREBOOT,
@@ -2811,18 +3576,21 @@ int main(void)
                                  GA_ID, GID_BOOT_CPU_FREQ,
                                  GA_RelVerify, TRUE,
                                  SLIDER_Min,       50,
-                                 SLIDER_Max,      100,
-                                 SLIDER_Level,    100,
+                                 SLIDER_Max,      120,
+                                 SLIDER_Level,    120,
                                  SLIDER_Orientation,  SLIDER_HORIZONTAL,
                                  SLIDER_LevelPlace,   PLACETEXT_ABOVE,
                                  SLIDER_LevelMaxLen,  7,
                                  SLIDER_KnobDelta,     CPU_FREQ_STEP,
                                  SLIDER_LevelFormat,  "%ld MHz",
-                                 SLIDER_Ticks,        11,
+                                 SLIDER_Ticks,        (120-50)/5+1,
                                  SLIDER_ShortTicks,   TRUE,
                               SliderEnd,
                               Label("CPU Frequency"),
                               CHILD_WeightedHeight, 0,
+                              /* Fixed width: without a cap the slider stretches to the
+                               * whole page and widens the window. */
+                              CHILD_MaxWidth, 200,
 
                               LAYOUT_AddChild, HGroupObject,
                                  SPACE,
@@ -2970,21 +3738,21 @@ int main(void)
                         LAYOUT_SpaceOuter, TRUE,
                         LAYOUT_SpaceInner, TRUE,
 
-#define SCSI_CHOOSER(A,B)      LAYOUT_AddChild, HGroupObject,\
-                           LAYOUT_SpaceInner, TRUE,\
+#define SCSI_CHOOSER(A,B) LAYOUT_AddChild, HGroupObject,                      \
+                           LAYOUT_SpaceInner, TRUE,                           \
                            LAYOUT_AddChild, gadgets[GID_SCSI ## A] = ChooserObject,\
-                              GA_ID, GID_SCSI0,\
-                              GA_RelVerify, TRUE,\
-                              CHOOSER_Labels, scsis_list,\
-                              CHOOSER_Active, scsi[A],\
-                              /*CHOOSER_Selected, scsis[A],*/\
-                              CHOOSER_PopUp, TRUE,\
-                              CHOOSER_DropDown, FALSE,\
-                              CHOOSER_AutoFit, FALSE,\
-                           ChooserEnd,\
-                           CHILD_NominalSize, TRUE,\
-                           CHILD_Label, LabelObject, LABEL_Text, B, LabelEnd,\
-                        LayoutEnd,\
+                              GA_ID, GID_SCSI ## A,                           \
+                              GA_RelVerify, TRUE,                             \
+                              CHOOSER_Labels, scsis_list,                     \
+                              CHOOSER_Active, scsi[A],                        \
+                              /*CHOOSER_Selected, scsis[A],*/                 \
+                              CHOOSER_PopUp, TRUE,                            \
+                              CHOOSER_DropDown, FALSE,                        \
+                              CHOOSER_AutoFit, FALSE,                         \
+                           ChooserEnd,                                        \
+                           CHILD_NominalSize, TRUE,                           \
+                           CHILD_Label, LabelObject, LABEL_Text, B, LabelEnd, \
+                        LayoutEnd,                                            \
                         CHILD_WeightedHeight, 0
 
                         SCSI_CHOOSER(0,"SCSI0"),
@@ -3022,6 +3790,62 @@ int main(void)
                         CHILD_WeightedHeight, 0,
                      PageEnd,
 
+                     PAGE_Add, gadgets[GID_PAGELAY6] = VGroupObject,
+                        LAYOUT_SpaceOuter, TRUE,
+                        LAYOUT_SpaceInner, TRUE,
+
+#define ADF_CHOOSER(A,B) LAYOUT_AddChild, HGroupObject,                       \
+                           LAYOUT_SpaceInner, TRUE,                           \
+                           LAYOUT_AddChild, gadgets[GID_ADF ## A] = ChooserObject,\
+                              GA_ID, GID_ADF ## A,                            \
+                              GA_RelVerify, TRUE,                             \
+                              CHOOSER_Labels, adfs_list,                      \
+                              CHOOSER_Active, adf[A],                         \
+                              CHOOSER_PopUp, TRUE,                            \
+                              CHOOSER_DropDown, FALSE,                        \
+                              CHOOSER_AutoFit, FALSE,                         \
+                           ChooserEnd,                                        \
+                           CHILD_NominalSize, TRUE,                           \
+                           CHILD_Label, LabelObject, LABEL_Text, B, LabelEnd, \
+                        LayoutEnd,                                            \
+                        CHILD_WeightedHeight, 0
+
+                        ADF_CHOOSER(0,"ADF0"),
+                        ADF_CHOOSER(1,"ADF1"),
+                        ADF_CHOOSER(2,"ADF2"),
+                        ADF_CHOOSER(3,"ADF3"),
+                        ADF_CHOOSER(4,"ADF4"),
+                        ADF_CHOOSER(5,"ADF5"),
+                        ADF_CHOOSER(6,"ADF6"),
+                        ADF_CHOOSER(7,"ADF7"),
+
+                        SPACE,
+                        LAYOUT_AddChild, HLayoutObject,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_ADF_BTN_APPLY_ADF] = ButtonObject,
+                              GA_ID, GID_ADF_BTN_APPLY_ADF,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 48,
+                              GA_Width, 40,
+                              GA_Height, 14,
+                              GA_Text, "Apply ADF",
+                           ButtonEnd,
+                           CHILD_WeightedWidth, 0,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_ADF_BTN_APPLY_ALL] = ButtonObject,
+                              GA_ID, GID_ADF_BTN_APPLY_ALL,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 48,
+                              GA_Width, 40,
+                              GA_Height, 14,
+                              GA_Text, "Apply ALL",
+                           ButtonEnd,
+                           CHILD_WeightedWidth, 0,
+                           SPACE,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+                     PageEnd,
+
                      PAGE_Add, gadgets[GID_PAGELAY4] = VGroupObject,
                         LAYOUT_SpaceOuter, TRUE,
                         LAYOUT_SpaceInner, TRUE,
@@ -3030,9 +3854,10 @@ int main(void)
                            LAYOUT_AddChild, VLayoutObject,
 
                               LAYOUT_AddChild, gadgets[GID_MISC_MAC] = StringObject,
-                                 GA_ID, GID_INFO_FWVER,
+                                 GA_ID, GID_MISC_MAC,
                                  GA_RelVerify, TRUE,
                                  STRINGA_MaxChars, MAC_STR_LEN,
+                                 STRINGA_Buffer, (ULONG)mac_buf,
                                  STRINGA_TextVal, "00:00:00:00:00:00",
                                  STRINGA_Justification, GACT_STRINGCENTER,
                               StringEnd,
@@ -3120,9 +3945,10 @@ int main(void)
                            LAYOUT_AddChild, VLayoutObject,
 #define PRESET_TEXT(A,B)      LAYOUT_AddChild, HLayoutObject,                                   \
                                  LAYOUT_AddChild, gadgets[GID_PRESET ## A] = StringObject,      \
-                                    GA_ID, GID_INFO_FWVER,                                      \
+                                    GA_ID, GID_PRESET ## A,                                      \
                                     GA_RelVerify, TRUE,                                         \
                                     STRINGA_MaxChars, 48,                                       \
+                                    STRINGA_Buffer, (ULONG)presets_buf[A],                      \
                                     STRINGA_TextVal, "",                                        \
                                     STRINGA_Justification, GACT_STRINGLEFT,                     \
                                  StringEnd,                                                     \
@@ -3203,6 +4029,237 @@ int main(void)
                         CHILD_WeightedHeight, 0,
 
                      PageEnd,
+
+                     /* --- Timings page (last tab) --- */
+                     PAGE_Add, gadgets[GID_PAGELAY_TIMINGS] = VGroupObject,
+                        LAYOUT_SpaceOuter, TRUE,
+                        LAYOUT_SpaceInner, TRUE,
+
+                        /* Timing frequency selector (-> cd[] index). The weighted
+                         * spacer behind it absorbs the extra width so the chooser
+                         * stays at its nominal size instead of stretching. */
+                        LAYOUT_AddChild, HLayoutObject,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_FREQ] = ChooserObject,
+                              GA_ID, GID_TIMING_FREQ,
+                              GA_RelVerify, TRUE,
+                              CHOOSER_Labels, timing_freqs_list,
+                              CHOOSER_Selected, 0,
+                              CHOOSER_PopUp, TRUE,
+                              CHOOSER_DropDown, FALSE,
+                              CHOOSER_AutoFit, FALSE,
+                           ChooserEnd,
+                           CHILD_NominalSize, TRUE,
+                           CHILD_Label, LabelObject, LABEL_Text, "Timing Freq.", LabelEnd,
+                           CHILD_WeightedHeight, 0,
+                           CHILD_WeightedWidth, 1, SPACE,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+
+                        SPACE,
+
+                        /* Column widths shared by the M/D line, the header and the
+                         * rows so every column lines up. */
+#define TIM_W_NAME  (9*8+6)
+#define TIM_W_PHASE 52
+#define TIM_W_NS    56
+#define TIM_W_DIV   60
+#define TIM_W_MHZ   60
+/* LEFT indentation of all the rows of the Timings grid. It must be a
+ * FIXED width, identical in all of them: with an elastic SPACE each row shared out the
+ * surplus according to its number of children and the whole grid ended up shifted (the
+ * Phase/ns/... header did not fall over the boxes). */
+#define TIM_X0      60
+
+                        /* "Clock Base": title of the resulting-value column
+                         * ("= 1200.00 MHz"). Instead of computing offsets (the SPACE,
+                         * the one of the layout, and the padding made the label fall over
+                         * the box [30]), the "200 MHz" row is REPLICATED EXACTLY:
+                         * same sequence of children and same widths, with EMPTY labels
+                         * where that row has boxes. This way the text falls on the SAME
+                         * grid, without guessing any number. */
+#define TIM_W_RESULT 112
+                        LAYOUT_AddChild, HLayoutObject,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_X0-40, CHILD_MaxWidth, TIM_X0-40,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, (font_width*4), CHILD_MaxWidth, (font_width*4),
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NAME+8, CHILD_MaxWidth, TIM_W_NAME+8,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_PHASE, CHILD_MaxWidth, TIM_W_PHASE,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NS, CHILD_MaxWidth, TIM_W_NS,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_DIV, CHILD_MaxWidth, TIM_W_DIV,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "Clock Base",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_RESULT, CHILD_MaxWidth, TIM_W_RESULT,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+
+                        /* "200 MHz *" [M] / [D] <result>, on the same column grid
+                         * as the rows below. The leading blank label is a spacer so
+                         * the M/D boxes line up with the boxes underneath. */
+                        LAYOUT_AddChild, HLayoutObject,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_X0-40, CHILD_MaxWidth, TIM_X0-40,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, (font_width*4), CHILD_MaxWidth, (font_width*4),
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "200 MHz * ", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NAME+8, CHILD_MaxWidth, TIM_W_NAME+8,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_M] = StringObject,
+                              GA_ID, GID_TIMING_M,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 8,
+                              STRINGA_Buffer, (ULONG)tim_m_buf,
+                              STRINGA_TextVal, "0",
+                              STRINGA_Justification, GACT_STRINGCENTER,
+                           StringEnd, CHILD_MinWidth, TIM_W_PHASE, CHILD_MaxWidth, TIM_W_PHASE,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "/",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_NS, CHILD_MaxWidth, TIM_W_NS,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_D] = StringObject,
+                              GA_ID, GID_TIMING_D,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 8,
+                              STRINGA_Buffer, (ULONG)tim_d_buf,
+                              STRINGA_TextVal, "0",
+                              STRINGA_Justification, GACT_STRINGCENTER,
+                           StringEnd, CHILD_MinWidth, TIM_W_DIV, CHILD_MaxWidth, TIM_W_DIV,
+                           /* Clock base result: a read-only, bevel-less button acts
+                            * as live text (labels are fixed images), always ending
+                            * in "MHz    " so trailing spaces wipe the old value. */
+                           LAYOUT_AddChild, gadgets[GID_TIMING_BASE] = ButtonObject,
+                              GA_ID, GID_TIMING_BASE,
+                              GA_ReadOnly, TRUE,
+                              BUTTON_BevelStyle, BVS_NONE,
+                              BUTTON_Transparent, TRUE,
+                              GA_Text, "= ----- MHz  ",
+                           ButtonEnd, CHILD_MinWidth, 112,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+
+                        SPACE,
+
+                        /* Column headers: (name) / phase / ns / divider / MHz */
+                        LAYOUT_AddChild, HLayoutObject,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_X0, CHILD_MaxWidth, TIM_X0,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NAME, CHILD_MaxWidth, TIM_W_NAME,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "Phase",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_PHASE,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "ns",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_NS,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "Divider",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_DIV,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "MHz",
+                           LABEL_Justification, LJ_CENTRE, LabelEnd,
+                           CHILD_MinWidth, TIM_W_MHZ,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+
+                        /* 5 rows: pclk, clken, bclk, cpuclk, clk90 */
+#define TIMING_ROW(A,NAME) LAYOUT_AddChild, HLayoutObject,                              \
+                              LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,   \
+                              CHILD_MinWidth, TIM_X0, CHILD_MaxWidth, TIM_X0,           \
+                              LAYOUT_AddImage, LabelObject, LABEL_Text, NAME, LabelEnd, \
+                              CHILD_MinWidth, TIM_W_NAME, CHILD_MaxWidth, TIM_W_NAME,   \
+                              LAYOUT_AddChild, gadgets[GID_TIMING_PHASE_ ## A] = StringObject, \
+                                 GA_ID, GID_TIMING_PHASE_ ## A,                         \
+                                 GA_RelVerify, TRUE, STRINGA_MaxChars, 6,               \
+                                 STRINGA_Buffer, (ULONG)tim_phase_buf[A],               \
+                                 STRINGA_TextVal, "0",                                  \
+                                 STRINGA_Justification, GACT_STRINGCENTER,              \
+                              StringEnd, CHILD_MinWidth, TIM_W_PHASE, CHILD_MaxWidth, TIM_W_PHASE, \
+                              LAYOUT_AddChild, gadgets[GID_TIMING_NS_ ## A] = StringObject, \
+                                 GA_ID, GID_TIMING_NS_ ## A,                            \
+                                 GA_RelVerify, TRUE, STRINGA_MaxChars, 8,               \
+                                 STRINGA_Buffer, (ULONG)tim_ns_buf[A],                  \
+                                 STRINGA_TextVal, "----",                               \
+                                 STRINGA_Justification, GACT_STRINGCENTER,              \
+                                 GA_ReadOnly, TRUE,                                     \
+                              StringEnd, CHILD_MinWidth, TIM_W_NS, CHILD_MaxWidth, TIM_W_NS, \
+                              LAYOUT_AddChild, gadgets[GID_TIMING_DIV_ ## A] = StringObject, \
+                                 GA_ID, GID_TIMING_DIV_ ## A,                           \
+                                 GA_RelVerify, TRUE, STRINGA_MaxChars, 6,               \
+                                 STRINGA_Buffer, (ULONG)tim_div_buf[A],                 \
+                                 STRINGA_TextVal, "0",                                  \
+                                 STRINGA_Justification, GACT_STRINGCENTER,              \
+                              StringEnd, CHILD_MinWidth, TIM_W_DIV, CHILD_MaxWidth, TIM_W_DIV, \
+                              LAYOUT_AddChild, gadgets[GID_TIMING_MHZ_ ## A] = StringObject, \
+                                 GA_ID, GID_TIMING_MHZ_ ## A,                           \
+                                 GA_RelVerify, TRUE, STRINGA_MaxChars, 8,               \
+                                 STRINGA_Buffer, (ULONG)tim_mhz_buf[A],                 \
+                                 STRINGA_TextVal, "---",                                \
+                                 STRINGA_Justification, GACT_STRINGCENTER,              \
+                                 GA_ReadOnly, TRUE,                                     \
+                              StringEnd, CHILD_MinWidth, TIM_W_MHZ, CHILD_MaxWidth, TIM_W_MHZ, \
+                              LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,   \
+                           LayoutEnd, CHILD_WeightedHeight, 0
+                              TIMING_ROW(0,"pclk"),
+                              TIMING_ROW(1,"clken"),
+                              TIMING_ROW(2,"bclk"),
+                              TIMING_ROW(3,"cpuclk"),
+                              TIMING_ROW(4,"clk90"),
+
+                        /* 6th row: emu_extra -- only the phase box (its value is not
+                         * a nanosecond delay, so no ns/MHz columns). Filler labels
+                         * keep its box on the same column as the rows above. */
+                        LAYOUT_AddChild, HLayoutObject,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_X0, CHILD_MaxWidth, TIM_X0,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "emu__extra", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NAME, CHILD_MaxWidth, TIM_W_NAME,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_PHASE_5] = StringObject,
+                              GA_ID, GID_TIMING_PHASE_5,
+                              GA_RelVerify, TRUE, STRINGA_MaxChars, 6,
+                              STRINGA_Buffer, (ULONG)tim_phase_buf[5],
+                              STRINGA_TextVal, "0",
+                              STRINGA_Justification, GACT_STRINGCENTER,
+                           StringEnd, CHILD_MinWidth, TIM_W_PHASE, CHILD_MaxWidth, TIM_W_PHASE,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_NS, CHILD_MaxWidth, TIM_W_NS,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_DIV, CHILD_MaxWidth, TIM_W_DIV,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                           CHILD_MinWidth, TIM_W_MHZ, CHILD_MaxWidth, TIM_W_MHZ,
+                           LAYOUT_AddImage, LabelObject, LABEL_Text, "", LabelEnd,
+                        LayoutEnd, CHILD_WeightedHeight, 0,
+
+                        SPACE,
+
+                        LAYOUT_AddChild, HGroupObject,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_BTN_APPLY] = ButtonObject,
+                              GA_ID, GID_TIMING_BTN_APPLY,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 48,
+                              GA_Width,  40,
+                              GA_Height, 14,
+                              GA_Text, "Apply Timings",
+                           ButtonEnd,
+                           CHILD_WeightedWidth, 0,
+                           SPACE,
+                           LAYOUT_AddChild, gadgets[GID_TIMING_BTN_APPLY_ALL] = ButtonObject,
+                              GA_ID, GID_TIMING_BTN_APPLY_ALL,
+                              GA_RelVerify, TRUE,
+                              STRINGA_MaxChars, 48,
+                              GA_Width,  40,
+                              GA_Height, 14,
+                              GA_Text, "Apply ALL",
+                           ButtonEnd,
+                           CHILD_WeightedWidth, 0,
+                           SPACE,
+                        LayoutEnd,
+                        CHILD_WeightedHeight, 0,
+                     PageEnd,
                   ClickTabEnd,
                LayoutEnd,
 
@@ -3247,6 +4304,12 @@ int main(void)
                UWORD code;
 
                refresh_zz_info(windows[WID_MAIN]);
+               /* Timings tab: seed the index and load the timing values from the
+                * card (the firmware seeded the registers from cd[] at boot). */
+               GetAttr(CHOOSER_Selected, (Object *)gadgets[GID_TIMING_FREQ], (ULONG *)&timing_freq_index);
+               zz_set_reg(REG_ZZ_TIMING_INDEX, timing_freq_index);
+               ztop_timings_load(windows[WID_MAIN]);
+               ztop_timings_recompute(windows[WID_MAIN]);
                 /* Obtain the window wait signal mask.
                 */
                GetAttr(WINDOW_SigMask, objects[OID_MAIN], &signal);
@@ -3275,6 +4338,18 @@ int main(void)
 //                           case WMHI_MOUSEMOVE:
                            case WMHI_GADGETUP:
                               handleGadgetEvent(windows[WID_MAIN],result & WMHI_GADGETMASK, code);
+                              break;
+
+                           /* Live recompute of the Timings ns/MHz columns while the
+                            * user types into M/D/phase/divider fields. ReAction only
+                            * sends GADGETUP on Enter, so we recompute on every raw
+                            * key while the Timings tab is active. */
+                           case WMHI_RAWKEY:
+                              if (ztop_nav_current() == ZT_TAB_TIMINGS)
+                              {
+                                 zz_fill_timings_from_widgets();
+                                 ztop_timings_recompute(windows[WID_MAIN]);
+                              }
                               break;
 
                            case WMHI_ICONIFY:
@@ -3332,6 +4407,10 @@ int main(void)
          FreeChooserLabels(kickstarts_list);
          FreeChooserLabels(ext_kickstarts_list);
          FreeChooserLabels(scsis_list);
+         FreeChooserLabels(adfs_list);
+         FreeChooserLabels(timing_freqs_list);
+         FreeChooserLabels(screen_res_list);
+         FreeChooserLabels(arm_freq_list);
       }
 
       /* close/free the application port.

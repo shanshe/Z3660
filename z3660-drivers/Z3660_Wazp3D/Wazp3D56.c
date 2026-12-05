@@ -9,6 +9,14 @@
 /*==========================================================================*/
 #include "Wazp3D.h"
 
+#if USE_BETA21_SOFT3D==1
+
+#define W3D_DRIVER_DBG   /* GetVertex debug in Beta21 path */
+
+#warning USING BETA21 SOFT3D
+
+#include "soft3d/soft3d56.c"
+
 struct WAZP3D_parameters parameters;
 struct WAZP3D_parameters *Wazp3D=&parameters;
 
@@ -199,7 +207,7 @@ void ph(ULONG x)                /* emulate printf() as hexa */
     LONG high,low;
     WORD n;
     UBYTE name[9];
-    UBYTE hexa[16] = {"0123456789ABCDEF"};
+    UBYTE hexa[16] = {'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
 
     name[8]=0;
     NLOOP(8)
@@ -669,6 +677,22 @@ VAR(WC->state.BlendMode)
 #endif
 
     SOFT3D_SetDrawState(WC->SC,&WC->state);
+    /* Comparative debug Beta21 vs W3D path (dstr, reaches the ARM Debug terminal):
+     * ALL textured primitives. */
+    if (WC->state.UseTex && WT && WT->pt) {
+        static unsigned long _b21n = 0;
+        if (_b21n < 100) { _b21n++;
+            dstr_hex((void *)registers, "[B21QP] chroma= blend= wtblend= fmt= bits=",
+                (uint32_t)WT->ChromaTestMode, (uint32_t)WC->state.BlendMode,
+                (uint32_t)WT->BlendMode, (uint32_t)WT->format, (uint32_t)WT->bits);
+            dstr_hex((void *)registers, "[B21QP] cmin0-3",
+                (uint32_t)WT->ChromaTestMinRGBA[0], (uint32_t)WT->ChromaTestMinRGBA[1],
+                (uint32_t)WT->ChromaTestMinRGBA[2], (uint32_t)WT->ChromaTestMinRGBA[3], 0);
+            dstr_hex((void *)registers, "[B21QP] texel0-2 ST",
+                (uint32_t)WT->pt[0], (uint32_t)WT->pt[1], (uint32_t)WT->pt[2],
+                (uint32_t)WT->pt[3], (uint32_t)WC->state.ST);
+        }
+    }
     SOFT3D_Debug(&WC->state);
     SOFT3D_Debug(&WC->state.ST);
     SOFT3D_Debug((APTR)WC->state.ST);
@@ -1802,6 +1826,18 @@ struct point3D *P;
     P->w=V->w;
     P->u=V->u * WC->uresize;
     P->v=V->v * WC->vresize;
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _gvn = 0;
+        if (_gvn < 10) {
+            dstr_hex((void *)registers, "[GV] u= v= ur= vr=",
+                     (uint32_t)V->u, (uint32_t)V->v,
+                     (uint32_t)WC->uresize, (uint32_t)WC->vresize,
+                     (uint32_t)P->u);
+            _gvn++;
+        }
+    }
+#endif
 
     if(WC->state.UseGouraud)
         ColorToRGBA(P->RGBA.b,V->color.r,V->color.g,V->color.b,V->color.a);
@@ -1824,6 +1860,16 @@ void GetPoint(W3D_Context *context,ULONG i)
     UBYTE *V        =context->VertexPointer;
     ULONG  Vformat    =context->VPMode;
     ULONG  Vstride    =context->VPStride;
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _gpn=0;
+        if (_gpn<3) { _gpn++;
+            dstr_hex((void *)registers, "[GP] GetPoint i= V= Vfmt= Vstride=",
+                (uint32_t)i, (uint32_t)V, (uint32_t)Vformat, (uint32_t)Vstride,
+                0);
+        }
+    }
+#endif
 
     WORD   unit        =0;
     UBYTE *UV        =context->TexCoordPointer[unit];
@@ -2735,11 +2781,13 @@ struct WAZP3D_context *WC=context->driver;
 /*==========================================================================*/
 void W3D_WaitIdle(W3D_Context *context)
 {
+    (void)context;
     WAZP3DFUNCTION(10);
 }
 /*==========================================================================*/
 ULONG W3D_CheckIdle(W3D_Context *context)
 {
+    (void)context;
     WAZP3DFUNCTION(11);
     WRETURN(W3D_SUCCESS);        /* else W3D_BUSY */
 }
@@ -2891,18 +2939,39 @@ queryvalue:
 /*==========================================================================*/
 ULONG W3D_Query(W3D_Context *context, ULONG query, ULONG destfmt)
 {
+    (void)context;
     WAZP3DFUNCTION(12);
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _qn=0;
+        if (_qn<20) { _qn++;
+            dstr_hex((void *)registers, "[Q] query= destfmt=",
+                (uint32_t)query, (uint32_t)destfmt, 0, 0, 0);
+        }
+    }
+#endif
     return(QueryDriver(&Wazp3D->driver,query,destfmt));    /* only one driver */
 }
 /*==========================================================================*/
 ULONG W3D_GetTexFmtInfo(W3D_Context *context, ULONG texfmt, ULONG destfmt)
 {
+    (void)context;
     WAZP3DFUNCTION(13);
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _tfn=0;
+        if (_tfn<20) { _tfn++;
+            dstr_hex((void *)registers, "[TF] texfmt= destfmt=",
+                (uint32_t)texfmt, (uint32_t)destfmt, 0, 0, 0);
+        }
+    }
+#endif
     return(W3D_GetDriverTexFmtInfo(&Wazp3D->driver,texfmt,destfmt));
 }
 /*==========================================================================*/
 ULONG W3D_GetDriverState(W3D_Context *context)
 {
+    (void)context;
     WAZP3DFUNCTION(14);
     WRETURN(W3D_SUCCESS);        /* else W3D_NOTVISIBLE */
 }
@@ -2931,6 +3000,16 @@ ULONG support  =W3D_TEXFMT_UNSUPPORTED;
 ULONG supported=W3D_TEXFMT_SUPPORTED+W3D_TEXFMT_FAST+W3D_TEXFMT_ARGBFAST;
 
     WAZP3DFUNCTION(18);
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _tfn=0;
+        if (_tfn<10) { _tfn++;
+            dstr_hex((void *)registers, "[TF] texfmt= destfmt= support=",
+                (uint32_t)texfmt, (uint32_t)destfmt, (uint32_t)support,
+                0, 0);
+        }
+    }
+#endif
     if(driver!=NULL)                /*patch: StormMesa can send driver=NULL */
     if(driver!=&Wazp3D->driver) return(support);
 
@@ -2962,6 +3041,8 @@ ULONG supported=W3D_TEXFMT_SUPPORTED+W3D_TEXFMT_FAST+W3D_TEXFMT_ARGBFAST;
 /*==========================================================================*/
 BOOL ScreenModeFilterC(struct Hook* hook,APTR object,APTR message)
 {
+    (void)hook;
+    (void)object;
 ULONG ID=(ULONG)message;
 struct DimensionInfo dims;
 UWORD large,high,bits;
@@ -3054,7 +3135,7 @@ ULONG W3D_RequestMode(struct TagItem *taglist)
 */
 
 #else
-    filter.h_Entry = (ULONG (*)())ScreenModeFilterASM;
+    filter.h_Entry = (ULONG (*)()) (void (*)()) ScreenModeFilterASM;
 #endif
 
     WAZP3DFUNCTION(19);
@@ -3294,6 +3375,16 @@ UBYTE TexFlags;
         WTAG(W3D_ATO_PALETTE,"texture palette ")
         WTAG(W3D_ATO_MIPMAPPTRS,"array of mipmap")
     }
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _aton=0;
+        if (_aton<6) { _aton++;
+            dstr_hex((void *)registers, "[ATO] b21 w= h= fmt=",
+                (uint32_t)texture->texwidth, (uint32_t)texture->texheight,
+                (uint32_t)texture->texfmtsrc, 0, 0);
+        }
+    }
+#endif
 
     WT->large=texture->texwidth ;
     WT->high =texture->texheight;
@@ -3460,9 +3551,16 @@ struct WAZP3D_texture *WT;
 struct WAZP3D_texture fakeWT;
 struct WAZP3D_texture *thisWT=&fakeWT;
 WORD Ntexture=0,n;
+static unsigned long _bfn=0;
+_bfn++;
 
     WAZP3DFUNCTION(24);
     VAR(texture)
+#ifdef W3D_DRIVER_DBG
+    if (_bfn < 8 || (_bfn & 0x3FF) == 0)
+        dstr_hex((void *)registers, "[B21Free] n= tex=",
+            (uint32_t)_bfn, (uint32_t)(uintptr_t)texture, 0, 0, 0);
+#endif
     if(texture==NULL) return;     /* patch: StormMesa use this undocumented NULL value for texture */
     WT=texture->driver;
     PrintWT(WT);
@@ -3499,7 +3597,7 @@ WORD Ntexture=0,n;
 /*==========================================================================*/
 void W3D_ReleaseTexture(W3D_Context *context, W3D_Texture *texture)
 {
-
+    (void)context;
     WAZP3DFUNCTION(25);
     VAR(texture)
     if(texture==NULL) return;     /* patch: StormMesa use this undocumented NULL value for texture */
@@ -3526,6 +3624,7 @@ struct WAZP3D_texture *WT;
 /*==========================================================================*/
 ULONG W3D_SetFilter(W3D_Context *context, W3D_Texture *texture,ULONG MinFilter, ULONG MagFilter)
 {
+    (void)context;
 struct WAZP3D_texture *WT=texture->driver;
 
     WAZP3DFUNCTION(27);
@@ -3609,6 +3708,7 @@ BOOL globaltexenv;
 /*==========================================================================*/
 ULONG W3D_SetWrapMode(W3D_Context *context, W3D_Texture *texture,ULONG s_mode, ULONG t_mode, W3D_Color *bordercolor)
 {
+    (void)context;
 struct WAZP3D_texture *WT=texture->driver;
 
     WAZP3DFUNCTION(29);
@@ -3646,6 +3746,7 @@ VAR(level)
 /*==========================================================================*/
 ULONG W3D_UpdateTexSubImage(W3D_Context *context, W3D_Texture *texture, void *teximage,ULONG level, ULONG *palette, W3D_Scissor* scissor, ULONG srcbpr)
 {
+    (void)palette;
 struct WAZP3D_context *WC=context->driver;
 struct WAZP3D_texture *WT=texture->driver;
 ULONG offset1,offset2;
@@ -3740,6 +3841,8 @@ VAR(RGB2)
 /*==========================================================================*/
 ULONG W3D_UploadTexture(W3D_Context *context, W3D_Texture *texture)
 {
+    (void)context;
+    (void)texture;
     WAZP3DFUNCTION(32);
     WRETURN(W3D_SUCCESS);
 }
@@ -3870,6 +3973,17 @@ W3D_Vertex *v;
 LONG n,Pnb;
 
     WAZP3DFUNCTION(38);
+#ifdef W3D_DRIVER_DBG
+    if (triangles && triangles->vertexcount>0 && triangles->v) {
+        static int _dfn=0;
+        if (_dfn<3) { _dfn++;
+            dstr_hex((void *)registers, "[DF] DrawTriFan n= u0= v0=",
+                (uint32_t)triangles->vertexcount,
+                (uint32_t)triangles->v[0].u, (uint32_t)triangles->v[0].v,
+                0, 0);
+        }
+    }
+#endif
     v=triangles->v;
     Pnb=triangles->vertexcount;
 
@@ -5367,6 +5481,17 @@ ULONG W3D_DrawTriFanV(W3D_Context *context, W3D_TrianglesV *triangles)
     LONG n,Pnb;
 
     WAZP3DFUNCTION(76);
+#ifdef W3D_DRIVER_DBG
+    if (triangles && triangles->vertexcount>0 && triangles->v) {
+        static int _dfv=0;
+        if (_dfv<3) { _dfv++;
+            dstr_hex((void *)registers, "[DFV] DrawTriFanV n= u0= v0=",
+                (uint32_t)triangles->vertexcount,
+                (uint32_t)triangles->v[0]->u, (uint32_t)triangles->v[0]->v,
+                0, 0);
+        }
+    }
+#endif
     Pnb=triangles->vertexcount;
 
 /* for software convert 4-5-6-7 trifans to polygons = faster */
@@ -5469,6 +5594,7 @@ W3D_ScreenMode *W3D_GetScreenmodeList(void)
 /*==========================================================================*/
 void W3D_FreeScreenmodeList(W3D_ScreenMode *list)
 {
+    (void)list;
     WAZP3DFUNCTION(79);
     /* list is included in WC so cant be freed */
 }
@@ -5646,6 +5772,16 @@ ULONG W3D_DrawArray(W3D_Context* context, ULONG primitive, ULONG base, ULONG cou
 {
     struct WAZP3D_context *WC=context->driver;
     ULONG n,Pnb,NewPnb,newprimitive;
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _dan=0;
+        if (_dan<3) { _dan++;
+            dstr_hex((void *)registers, "[DA] DrawArray prim= base= count=",
+                (uint32_t)primitive, (uint32_t)base, (uint32_t)count,
+                0, 0);
+        }
+    }
+#endif
 
 #define  GETPTRI1(a,b,c) {GetPoint(context,base+a);GetPoint(context,base+b);GetPoint(context,base+c);}
 #define GETPLINE1(a,b)   {GetPoint(context,base+a);GetPoint(context,base+b);}
@@ -5766,6 +5902,16 @@ ULONG W3D_DrawElements(W3D_Context* context, ULONG primitive, ULONG type, ULONG 
 {
     struct WAZP3D_context *WC=context->driver;
     ULONG n,Pnb,NewPnb,newprimitive;
+#ifdef W3D_DRIVER_DBG
+    {
+        static int _den=0;
+        if (_den<3) { _den++;
+            dstr_hex((void *)registers, "[DE] DrawElements prim= type= count=",
+                (uint32_t)primitive, (uint32_t)type, (uint32_t)count,
+                0, 0);
+        }
+    }
+#endif
 
 #define  GETPTRI2(a,b,c) {GetPoint2(context,a,indices,type);GetPoint2(context,b,indices,type);GetPoint2(context,c,indices,type);}
 #define GETPLINE2(a,b)   {GetPoint2(context,a,indices,type);GetPoint2(context,b,indices,type);}
@@ -6480,3 +6626,4 @@ ADD2EXPUNGELIB(WAZP3D_Close, 0);
 
 
 
+#endif // USE_BETA21_SOFT3D

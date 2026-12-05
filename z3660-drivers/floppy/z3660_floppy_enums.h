@@ -55,7 +55,24 @@ enum floppy_cmds {
     PIFLP_CMD_ADFNAME      = 0x484,  // ADF filename pointer (ARM side)
     PIFLP_CMD_EJECT        = 0x488,
     PIFLP_CMD_DRIVER       = 0x48C,
-    
+
+    // Boot ROM DosNode walk: the ARM lays out one dos.library MakeDosNode packet
+    // per floppy slot and the boot ROM walks them with these. Keep in sync with
+    // the firmware's copy in Z3660/src/floppy/z3660_floppy_enums.h.
+    PIFLP_CMD_GETPART      = 0x490,
+    PIFLP_CMD_GETPRIO      = 0x494,
+    PIFLP_CMD_NEXTPART     = 0x498,
+
+    // Mount/eject on request, driven from the on-screen menu.
+    PIFLP_CMD_MOUNT        = 0x4E0,  // (unit << 16) | adf index
+    PIFLP_CMD_UNMOUNT      = 0x4E4,  // unit
+    PIFLP_CMD_MOUNT_RESULT = 0x4E8,  // last mount result (0 = ok)
+
+    // Global change counter, bumped on every mount/eject whichever unit. Read by
+    // the polling task: it needs no unit selected, so it cannot disturb a
+    // transfer in progress. PIFLP_CMD_CHANGE is per unit and does need one.
+    PIFLP_CMD_CHANGE_GLOBAL = 0x4EC,
+
     // Per-unit block size registers (like SCSI)
     PIFLP_CMD_BLOCKSIZE0   = 0x4A0,
     PIFLP_CMD_BLOCKSIZE1   = 0x4A4,

@@ -1,14 +1,14 @@
 /*--------------------------------------------------------------------------
 
   exFAT filesystem for MorphOS:
-  Copyright © 2014-2015 Rupert Hausberger
+  Copyright ï¿½ 2014-2015 Rupert Hausberger
 
   FAT12/16/32 filesystem handler:
-  Copyright © 2006 Marek Szyprowski
-  Copyright © 2007-2008 The AROS Development Team
+  Copyright ï¿½ 2006 Marek Szyprowski
+  Copyright ï¿½ 2007-2008 The AROS Development Team
 
   exFAT implementation library:
-  Copyright © 2010-2013 Andrew Nayenko
+  Copyright ï¿½ 2010-2013 Andrew Nayenko
 
 
   This program is free software; you can redistribute it and/or modify it
@@ -131,7 +131,7 @@ static int fetch_next_entry(struct exFAT* ef, const struct exFAT_Node* parent, s
 		it->cluster = exfat_next_cluster(ef, parent, it->cluster);
 		if (CLUSTER_INVALID(it->cluster))
 		{
-			exfat_error("invalid cluster 0x%lx while reading directory", it->cluster);
+			exfat_error("invalid cluster 0x%" PRIx32 " while reading directory", it->cluster);
 			return 1;
 		}
 		exfat_pread(ef->ef_Dev, it->chunk, CLUSTER_SIZE(*ef->ef_SB), exfat_c2o(ef, it->cluster));
@@ -321,7 +321,7 @@ static int readdir(struct exFAT* ef, const struct exFAT_Node* parent, struct exF
 			upcase = (const struct exFAT_EntryUpperCase*) entry;
 			if (CLUSTER_INVALID(le32_to_cpu(upcase->ee_StartCluster)))
 			{
-				exfat_error("invalid cluster 0x%lx in upcase table", le32_to_cpu(upcase->ee_StartCluster));
+				exfat_error("invalid cluster 0x%" PRIx32 " in upcase table", le32_to_cpu(upcase->ee_StartCluster));
 				goto error;
 			}
 			if (le64_to_cpu(upcase->ee_Size) == 0 ||
@@ -345,13 +345,13 @@ static int readdir(struct exFAT* ef, const struct exFAT_Node* parent, struct exF
 			ef->ef_CMap.start_cluster = le32_to_cpu(bitmap->ee_StartCluster);
 			if (CLUSTER_INVALID(ef->ef_CMap.start_cluster))
 			{
-				exfat_error("invalid cluster 0x%lx in clusters bitmap", ef->ef_CMap.start_cluster);
+				exfat_error("invalid cluster 0x%" PRIx32 " in clusters bitmap", ef->ef_CMap.start_cluster);
 				goto error;
 			}
 			ef->ef_CMap.size = le32_to_cpu(ef->ef_SB->es_ClusterCount) - EXFAT_FIRST_DATA_CLUSTER;
 			if (le64_to_cpu(bitmap->ee_Size) < (ef->ef_CMap.size + 7) / 8)
 			{
-				exfat_error("invalid clusters bitmap size: %llu (expected at least %lu)", le64_to_cpu(bitmap->ee_Size), (ef->ef_CMap.size + 7) / 8);
+				exfat_error("invalid clusters bitmap size: %" PRIu64 " (expected at least %" PRIu32 ")", le64_to_cpu(bitmap->ee_Size), (ef->ef_CMap.size + 7) / 8);
 				goto error;
 			}
 			/* FIXME bitmap can be rather big, up to 512 MB */
@@ -365,15 +365,19 @@ static int readdir(struct exFAT* ef, const struct exFAT_Node* parent, struct exF
 			break;
 
 		case EXFAT_ENTRY_LABEL:
+		{
+			le16_t name[EXFAT_ENAME_MAX];
 			label = (const struct exFAT_EntryLabel*) entry;
 			if (label->ee_Length > EXFAT_ENAME_MAX)
 			{
 				exfat_error("too long label (%u chars)", label->ee_Length);
 				goto error;
 			}
-			if (utf16_to_utf8(ef->ef_Label, label->ee_Name, sizeof(ef->ef_Label), EXFAT_ENAME_MAX) != 0)
+			CopyMem(label->ee_Name, name, sizeof(name));
+			if (utf16_to_utf8(ef->ef_Label, name, sizeof(ef->ef_Label), EXFAT_ENAME_MAX) != 0)
 				goto error;
 			break;
+		}
 
 		default:
 			if (entry->ee_Type & EXFAT_ENTRY_VALID)
@@ -525,8 +529,16 @@ void exfat_flush_node(struct exFAT* ef, struct exFAT_Node* node)
 	if (meta1.ee_Type != EXFAT_ENTRY_FILE)
 		exfat_fatal("invalid type of meta1: 0x%hhx", meta1.ee_Type);
 	meta1.ee_Attrib = cpu_to_le16(node->en_Flags);
-	exfat_amiga2exfat(&node->en_MTime, &meta1.ee_MDate, &meta1.ee_MTime, &meta1.ee_MTimeCS);
-	exfat_amiga2exfat(&node->en_ATime, &meta1.ee_ADate, &meta1.ee_ATime, NULL);
+	le16_t mdate, mtime;
+	UBYTE mcs;
+	exfat_amiga2exfat(&node->en_MTime, &mdate, &mtime, &mcs);
+	meta1.ee_MDate = mdate;
+	meta1.ee_MTime = mtime;
+	meta1.ee_MTimeCS = mcs;
+	le16_t adate, atime;
+	exfat_amiga2exfat(&node->en_ATime, &adate, &atime, NULL);
+	meta1.ee_ADate = adate;
+	meta1.ee_ATime = atime;
 
 	exfat_pread(ef->ef_Dev, &meta2, sizeof(meta2), meta2_offset);
 	if (meta2.ee_Type != EXFAT_ENTRY_FILE_INFO)
@@ -726,7 +738,12 @@ static int write_entry(struct exFAT* ef, struct exFAT_Node* dir, const le16_t* n
 	meta1.ee_Type = EXFAT_ENTRY_FILE;
 	meta1.ee_Continuations = 1 + name_entries;
 	meta1.ee_Attrib = cpu_to_le16(attrib);
-	exfat_amiga2exfat(&ds, &meta1.ee_CrDate, &meta1.ee_CrTime, &meta1.ee_CrTimeCS);
+	le16_t crdate, crtime;
+	UBYTE crcs;
+	exfat_amiga2exfat(&ds, &crdate, &crtime, &crcs);
+	meta1.ee_CrDate = crdate;
+	meta1.ee_CrTime = crtime;
+	meta1.ee_CrTimeCS = crcs;
 	meta1.ee_ADate = meta1.ee_MDate = meta1.ee_CrDate;
 	meta1.ee_ATime = meta1.ee_MTime = meta1.ee_CrTime;
 	meta1.ee_MTimeCS = meta1.ee_CrTimeCS; /* there is no atime_cs */

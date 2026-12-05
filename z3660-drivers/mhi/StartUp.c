@@ -21,10 +21,10 @@
 extern ULONG __stdargs L_OpenLibs(struct MHI_LibBase *MhiBase);
 extern void  __stdargs L_CloseLibs(struct MHI_LibBase *MhiBase);
 
-struct MHI_LibBase *InitLib(struct ExecBase *sysbase __asm("a6"), BPTR seglist __asm("a0"), struct MHI_LibBase *mpb __asm("d0"));
+struct MHI_LibBase *InitLib(struct ExecBase *sysbase __asm("a6"), APTR seglist __asm("a0"), struct MHI_LibBase *mpb __asm("d0"));
 struct MHI_LibBase *OpenLib(struct MHI_LibBase *MhiBase __asm("a6"));
-BPTR CloseLib(struct MHI_LibBase *MhiBase __asm("a6"));
-BPTR ExpungeLib(struct MHI_LibBase *mpb __asm("a6"));
+APTR CloseLib(struct MHI_LibBase *MhiBase __asm("a6"));
+APTR ExpungeLib(struct MHI_LibBase *mpb __asm("a6"));
 ULONG ExtFuncLib(void);
 
 
@@ -100,7 +100,7 @@ extern struct MHI_LibBase *MhiBase;
    !
    ---------------------------------------------------------------------------------------- */
 
-struct MHI_LibBase * InitLib(struct ExecBase *sysbase __asm("a6"), BPTR seglist __asm("a0"), struct MHI_LibBase *mpb __asm("d0")) {
+struct MHI_LibBase * InitLib(struct ExecBase *sysbase __asm("a6"), APTR seglist __asm("a0"), struct MHI_LibBase *mpb __asm("d0")) {
 	MhiBase = mpb;
 	ULONG negsize, possize, fullsize;
 	UBYTE *negptr = (UBYTE *) MhiBase;
@@ -156,7 +156,7 @@ struct MHI_LibBase * OpenLib(struct MHI_LibBase *MhiBase __asm("a6")) {
    ! mechanism.
    ---------------------------------------------------------------------------------------- */
 
-BPTR CloseLib(struct MHI_LibBase *MhiBase __asm("a6")) {
+APTR CloseLib(struct MHI_LibBase *MhiBase __asm("a6")) {
 	MhiBase->mhi_Library.lib_OpenCnt--;
 
 	if(!MhiBase->mhi_Library.lib_OpenCnt) {
@@ -181,9 +181,9 @@ BPTR CloseLib(struct MHI_LibBase *MhiBase __asm("a6")) {
    ! mechanism - but since expunging can't be done twice, one should avoid it here.
    ---------------------------------------------------------------------------------------- */
 
-BPTR ExpungeLib(struct MHI_LibBase *mpb __asm("a6")) {
+APTR ExpungeLib(struct MHI_LibBase *mpb __asm("a6")) {
 	struct MHI_LibBase *MhiBase = mpb;
-	BPTR seglist;
+	APTR seglist;
 
 	if(!MhiBase->mhi_Library.lib_OpenCnt) {
 		ULONG negsize, possize, fullsize;

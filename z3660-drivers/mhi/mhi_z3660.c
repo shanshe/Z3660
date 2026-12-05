@@ -242,6 +242,7 @@ BOOL UserLibInit(struct MHI_LibBase *MhiLibBase) {
 
 void UserLibCleanup(struct MHI_LibBase *MhiLibBase) {
 	// Nothing to clean up here because UserLibInit() didn't leave anything open.
+	(void)MhiLibBase;
 }
 
 extern ULONG dev_sisr(struct MhiPlayer *mp asm("a1"));
@@ -400,7 +401,7 @@ void i_MHIFreeDecoder(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibB
 
 		if(mp->BufferList) {
 			APTR killednode;
-			while(killednode = RemHead((struct List *)mp->BufferList)) {
+			while((killednode = RemHead((struct List *)mp->BufferList))) {
 				FreeVec(killednode);
 			}
 			FreeVec(mp->BufferList);
@@ -415,6 +416,7 @@ void i_MHIFreeDecoder(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibB
  *
  */
 BOOL i_MHIQueueBuffer(REGA3(APTR mhi_handle), REGA0(APTR mhi_buffer), REGD0(ULONG mhi_size), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 	struct ListNode *BufferNode;
 	if(mp != NULL) {
@@ -439,6 +441,7 @@ BOOL i_MHIQueueBuffer(REGA3(APTR mhi_handle), REGA0(APTR mhi_buffer), REGD0(ULON
  *
  */
 APTR i_MHIGetEmpty(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 	struct ListNode *BufferNode;
 	APTR mhi_buffer = NULL;
@@ -466,6 +469,7 @@ APTR i_MHIGetEmpty(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase
  *
  */
 UBYTE i_MHIGetStatus(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 	
 
@@ -482,6 +486,7 @@ UBYTE i_MHIGetStatus(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBa
  *
  */
 void i_MHIPlay(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 
 	KPrintF((CONST_STRPTR) "MHIPlay called\n");
@@ -527,6 +532,7 @@ void i_MHIPlay(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
  *
  */
 void i_MHIStop(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 	APTR killednode;
 
@@ -538,7 +544,7 @@ void i_MHIStop(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
 			case MHIF_PAUSED:
 			case MHIF_OUT_OF_DATA:
 				destroy_interrupt(mp);
-				while(killednode = RemHead((struct List *)mp->BufferList)) {
+				while((killednode = RemHead((struct List *)mp->BufferList))) {
 					FreeVec(killednode);
 				}
 				mp->Status = MHIF_STOPPED;
@@ -552,6 +558,7 @@ void i_MHIStop(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
  *
  */
 void i_MHIPause(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 
 	KPrintF((CONST_STRPTR)"MHIPause called\n");
@@ -572,6 +579,7 @@ void i_MHIPause(REGA3(APTR mhi_handle), REGA6(struct MHI_LibBase *MHI_LibBase)) 
  *
  */
 ULONG i_MHIQuery(REGD1( ULONG mhi_query), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	KPrintF((CONST_STRPTR)"MHIQuery: query = %ld\n", mhi_query);
 
 	switch(mhi_query) {
@@ -625,6 +633,7 @@ ULONG i_MHIQuery(REGD1( ULONG mhi_query), REGA6(struct MHI_LibBase *MHI_LibBase)
  *
  */
 void i_MHISetParam(REGA3(APTR mhi_handle), REGD0(UWORD mhi_param), REGD1(ULONG mhi_value), REGA6(struct MHI_LibBase *MHI_LibBase)) {
+	(void)MHI_LibBase;
 	struct MhiPlayer *mp = (struct MhiPlayer *)mhi_handle;
 	
 	KPrintF((CONST_STRPTR) "MHISetParam called\n");

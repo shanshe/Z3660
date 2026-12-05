@@ -43,11 +43,24 @@ int __abox__ = 1;
 
 struct ExecBase *SysBase;
 
+/*
+ * SysBase lives at the fixed address 0x4. GCC models the deref as indexing an
+ * array of size zero and flags a false -Warray-bounds, so silence it locally.
+ */
+static inline struct ExecBase *getSysbase(void)
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+	struct ExecBase *sb = *(struct ExecBase **)4l;
+#pragma GCC diagnostic pop
+	return sb;
+}
+
 /*------------------------------------------------------------------------*/
 
 LONG startup(void)
 {
-	SysBase = *(struct ExecBase **)4l;
+	SysBase = getSysbase();
 
 	return handler();
 }

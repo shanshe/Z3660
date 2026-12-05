@@ -32,6 +32,8 @@
 #include <math.h>
 #include <limits.h>
 
+#include "inttypes.h"
+
 #define DEVF_INT2MODE 1
 
 static const char version[] = "$VER: axmp3 1.03\n\r";
@@ -283,7 +285,7 @@ int main(int argc, char *argv[])
     size_t sz = ftell(mp3_file);
     rewind(mp3_file);
 
-    fprintf(stderr, "File size: %u bytes.\n", sz);
+    fprintf(stderr, "File size: %" PRIu32 " bytes.\n", sz);
 
     glob_ax.mp3_addr = hw_addr + glob_ax.encoded_offset;
     glob_ax.mp3_bytes = sz;
@@ -322,10 +324,10 @@ int main(int argc, char *argv[])
     if (glob_ax.mainproc_signal != -1)
     {
         Forbid();
-        if (glob_ax.worker_process = CreateNewProcTags(NP_Entry, (uint32_t)&WorkerProcess,
+        if ((glob_ax.worker_process = CreateNewProcTags(NP_Entry, (uint32_t)&WorkerProcess,
                                                        NP_Name, (uint32_t)procname,
                                                        NP_Priority, WORKER_PRIORITY,
-                                                       TAG_DONE))
+                                                       TAG_DONE)))
         {
             glob_ax.worker_process->pr_Task.tc_UserData = &glob_ax;
         }
@@ -341,7 +343,7 @@ int main(int argc, char *argv[])
             // stream the rest of the file
 
             while (mp3_bytes_read > 0) {
-                fprintf(stderr, "Streaming... [%d/%d]\n", mp3_bytes_total, glob_ax.mp3_bytes);
+                fprintf(stderr, "Streaming... [%" PRId32 "/%" PRId32 "]\n", mp3_bytes_total, glob_ax.mp3_bytes);
                 mp3_bytes_read = fread((void*)glob_ax.mp3_addr+mp3_bytes_total, 1, 128*1024, mp3_file);
                 mp3_bytes_total += mp3_bytes_read;
             }

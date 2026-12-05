@@ -66,6 +66,19 @@ struct Library      *UtilityBase;
 struct Library      *AHIsubBase  = NULL;
 struct DosLibrary   *DOSBase     = NULL;
 struct z9ax_base    *Z9AXBase;
+
+/*
+ * SysBase lives at the fixed address 0x4. GCC models the deref as indexing an
+ * array of size zero and flags a false -Warray-bounds, so silence it locally.
+ */
+static inline struct ExecBase *getSysbase(void)
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+   struct ExecBase *sb = *(struct ExecBase **)4L;
+#pragma GCC diagnostic pop
+   return sb;
+}
 //struct GfxBase      *GraphicsBase = NULL;
 
 int __attribute__((no_reorder)) _start()
@@ -127,9 +140,10 @@ const uint16_t freqs[ZZ_NUM_FREQS] = {
 
 static uint32_t __attribute__((used)) init(BPTR seg_list asm("a0"), struct Library *dev asm("d0"))
 {
+  (void)seg_list;
   struct ConfigDev* cd;
 
-  SysBase = *(struct ExecBase **)4L;
+  SysBase = getSysbase();
   Z9AXBase = (struct z9ax_base*)dev;
 
   if (!(DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library",0)))
@@ -172,6 +186,7 @@ static uint32_t __attribute__((used)) init(BPTR seg_list asm("a0"), struct Libra
 
 static uint8_t* __attribute__((used)) expunge(struct Library *libbase asm("a6"))
 {
+  (void)libbase;
   if(DOSBase)       { CloseLibrary((struct Library *)DOSBase); DOSBase = NULL; }
   if(UtilityBase)   { CloseLibrary((struct Library *)UtilityBase); UtilityBase = NULL; }
   if(ExpansionBase) { CloseLibrary((struct Library *)ExpansionBase); ExpansionBase = NULL; }
@@ -186,6 +201,8 @@ static uint8_t __attribute__((used)) null()
 
 static void __attribute__((used)) open(struct Library *dev asm("a6"), struct IORequest *iotd asm("a1"), uint32_t num asm("d0"), uint32_t flags asm("d1"))
 {
+  (void)num;
+  (void)flags;
   if (!AHIsubBase) {
     AHIsubBase = dev;
   }
@@ -196,11 +213,14 @@ static void __attribute__((used)) open(struct Library *dev asm("a6"), struct IOR
 
 static uint8_t* __attribute__((used)) close(struct Library *dev asm("a6"), struct IORequest *iotd asm("a1"))
 {
+  (void)iotd;
+  (void)dev;
   return 0;
 }
 
 static void __attribute__((used)) begin_io(struct Library *dev asm("a6"), struct IORequest *io asm("a1"))
 {
+  (void)dev;
   if (io == NULL)
     return;
 
@@ -211,6 +231,7 @@ static void __attribute__((used)) begin_io(struct Library *dev asm("a6"), struct
 
 static uint32_t __attribute__((used)) abort_io(struct Library *dev asm("a6"), struct IORequest *io asm("a1"))
 {
+  (void)dev;
   if (!io) return IOERR_NOCMD;
   io->io_Error = IOERR_ABORTED;
 
@@ -219,6 +240,9 @@ static uint32_t __attribute__((used)) abort_io(struct Library *dev asm("a6"), st
 
 static uint32_t __attribute__((used)) SoundFunc(struct Hook *hook asm("a0"), struct AHIAudioCtrlDrv *actrl asm("a2"), struct AHISoundMessage *chan asm("a1"))
 {
+  (void)hook;
+  (void)actrl;
+  (void)chan;
   return 0;
 }
 
@@ -364,6 +388,7 @@ void destroy_interrupt(struct z9ax* ahi_data) {
 
 static uint32_t __attribute__((used)) intAHIsub_AllocAudio(struct TagItem *tagList asm("a1"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)tagList;
   // TW: Just take the values from where init() has already stored them.
   uint32_t hw_addr = Z9AXBase->hw_addr;
   int zorro = Z9AXBase->zorro_version;
@@ -407,7 +432,7 @@ static uint32_t __attribute__((used)) intAHIsub_AllocAudio(struct TagItem *tagLi
   //kprintf((CONST_STRPTR)"offset_tx: %lx\n", offset_tx);
   //kprintf((CONST_STRPTR)"offset_rx: %lx\n", offset_rx);
 #define offset_tx AUDIO_TX_BUFFER_ADDRESS
-  ahi_data->audio_hw_buf_addr = hw_addr + offset_tx; // here <-----------------
+  ahi_data->audio_hw_buf_addr = hw_addr + offset_tx;
   //memset((void*)ahi_data->audio_hw_buf_addr, 0, AUDIO_BUFSZ);
 
   int lpf_freq = AudioCtrl->ahiac_MixFreq / 2;
@@ -442,10 +467,10 @@ static uint32_t __attribute__((used)) intAHIsub_AllocAudio(struct TagItem *tagLi
 
   if (ahi_data->mainproc_signal != -1) {
     Forbid();
-    if (ahi_data->worker_process = CreateNewProcTags(NP_Entry, (uint32_t)&WorkerProcess,
+    if ((ahi_data->worker_process = CreateNewProcTags(NP_Entry, (uint32_t)&WorkerProcess,
                                                      NP_Name, (uint32_t)device_name,
                                                      NP_Priority, WORKER_PRIORITY,
-                                                     TAG_DONE)) {
+                                                     TAG_DONE)) ) {
       ahi_data->worker_process->pr_Task.tc_UserData = ahi_data;
     }
     Permit();
@@ -509,6 +534,8 @@ static uint32_t __attribute__((used)) intAHIsub_Start(uint32_t flags asm("d0"), 
 }
 
 static int32_t __attribute__((used)) intAHIsub_GetAttr(uint32_t attr_ asm("d0"), int32_t arg_ asm("d1"), int32_t def_ asm("d2"), struct TagItem *tagList asm("a1"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2")) {
+  (void)AudioCtrl;
+  (void)tagList;
   uint32_t attr = attr_;
   int32_t arg = arg_, def = def_;
 
@@ -575,27 +602,39 @@ static int32_t __attribute__((used)) intAHIsub_GetAttr(uint32_t attr_ asm("d0"),
 
 static int32_t __attribute__((used)) intAHIsub_HardwareControl(uint32_t attr asm("d0"), uint32_t arg asm("d1"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)arg;
+  (void)AudioCtrl;
+  (void)attr;
   return 0;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_SetEffect(uint8_t *effect asm("a0"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)effect;
+  (void)AudioCtrl;
   return AHIS_UNKNOWN;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_LoadSound(uint16_t sound asm("d0"), uint32_t type asm("d1"), struct AHISampleInfo *info asm("a0"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)sound;
+  (void)type;
+  (void)info;
+  (void)AudioCtrl;
   return AHIS_UNKNOWN;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_UnloadSound(uint16_t sound asm("d0"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)sound;
+  (void)AudioCtrl;
   return AHIS_UNKNOWN;
 }
 
 // TW: C routines called by ASM wrappers which preserve all registers.
 void __attribute__((used)) cintAHIsub_Enable(struct AHIAudioCtrlDrv *AudioCtrl asm("a2"))
 {
+  (void)AudioCtrl;
   struct z9ax *ahi_data = AudioCtrl->ahiac_DriverData;
   if (ahi_data->disable_cnt > 0) {
     ahi_data->disable_cnt--;
@@ -610,20 +649,37 @@ void __attribute__((used)) cintAHIsub_Disable(struct AHIAudioCtrlDrv *AudioCtrl 
 
 static void __attribute__((used)) intAHIsub_Update(uint32_t flags asm("d0"), struct AHIAudioCtrlDrv *AudioCtrlDrv asm("a2"))
 {
+  (void)flags;
+  (void)AudioCtrlDrv;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_SetVol(uint16_t channel asm("d0"), uint32_t volume asm("d1"), uint32_t pan asm("d2"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"), uint32_t flags asm("d3"))
 {
+  (void)channel;
+  (void)volume;
+  (void)pan;
+  (void)AudioCtrl;
+  (void)flags;
   return AHIS_UNKNOWN;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_SetFreq(uint16_t channel asm("d0"), uint32_t freq asm("d1"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"), uint32_t flags asm("d2"))
 {
+  (void)channel;
+  (void)freq;
+  (void)AudioCtrl;
+  (void)flags;
   return AHIS_UNKNOWN;
 }
 
 static uint32_t __attribute__((used)) intAHIsub_SetSound(uint16_t channel asm("d0"), uint16_t sound asm("d1"), uint32_t offset asm("d2"), int32_t length asm("d3"), struct AHIAudioCtrlDrv *AudioCtrl asm("a2"), uint32_t flags asm("d4"))
 {
+  (void)channel;
+  (void)sound;
+  (void)offset;
+  (void)length;
+  (void)AudioCtrl;
+  (void)flags;
   return AHIS_UNKNOWN;
 }
 

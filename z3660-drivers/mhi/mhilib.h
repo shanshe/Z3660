@@ -14,7 +14,7 @@ typedef enum {
 
 struct MHI_LibBase {
 	struct Library mhi_Library;
-	BPTR mhi_SegList;
+	APTR mhi_SegList;
 	struct ExecBase *mhi_SysBase;
 	struct DosLibrary *mhi_DOSBase;
 	ULONG NumAllocatedDecoders;

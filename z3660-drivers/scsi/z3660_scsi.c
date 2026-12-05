@@ -55,6 +55,19 @@ struct piscsi_base {
 
 struct ExecBase *SysBase;
 
+/*
+ * SysBase lives at the fixed address 0x4. GCC models the deref as indexing an
+ * array of size zero and flags a false -Warray-bounds, so silence it locally.
+ */
+static inline struct ExecBase *getSysbase(void)
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+   struct ExecBase *sb = *(struct ExecBase **)4L;
+#pragma GCC diagnostic pop
+   return sb;
+}
+
 //#define WRITESHORT(cmd, val) *(unsigned short *)((unsigned long)(Z3660_REGS + PISCSI_OFFSET + cmd)) = val;
 #define WRITELONG(cmd, val) *(volatile uint32_t *)((uint32_t)(Z3660_REGS + PISCSI_OFFSET + (cmd))) = (val);
 //#define WRITEBYTE(cmd, val) *(unsigned char *)((unsigned long)(Z3660_REGS + PISCSI_OFFSET + cmd)) = val;
@@ -65,6 +78,16 @@ struct ExecBase *SysBase;
             CachePreDMA((APTR)(DATA),&len2,0);              \
             WRITELONG(COMMAND, UNIT);                       \
             CachePostDMA((APTR)(DATA),&len2,0);             \
+            }while(0)
+
+// Read the one-shot PISCSI status register after a data command and merge
+// any error bits into sderr. SCSIERR_ADDRESS is reported by the ARM when a
+// read/write would cross the end of the backing file (objsize), which FatFs
+// would otherwise abort with an internal error that the 68k side cannot see.
+#define READ_STATUS(_ERR)            do{                       \
+            ULONG _st;                                         \
+            READLONG(PISCSI_CMD_STATUS, _st);                  \
+            if(_st & SCSIERR_ADDRESS) _ERR |= SCSIERR_ADDRESS; \
             }while(0)
 
 //#define READSHORT(cmd, var) var = *(volatile unsigned short *)(Z3660_REGS + PISCSI_OFFSET + cmd);
@@ -110,7 +133,12 @@ ULONG Z3660_REGS=0;
 static struct Library __attribute__((used)) *init_device(uint8_t *seg_list asm("a0"), struct Library *dev asm("d0"))
 {
     struct Library* ExpansionBase;
-    SysBase = *(struct ExecBase **)4L;
+
+    /* A diagnostic store (mark 68) used to sit here, writing to the board's debug register at
+     * a hardcoded 0x00E90000 + PISCSI_OFFSET. That address is only right when the Z2
+     * autoconfig happens to put the board there, and autoconfig_rtg=0 moves it: the store
+     * then lands on whatever else is in that window. Removed. */
+    SysBase = getSysbase();
 
     debug(PISCSI_DBG_MSG, DBG_INIT);
 
@@ -357,6 +385,58 @@ uint32_t get_blocks(uint8_t unit_num)
     return blocks;
 }
 
+/*
+ * Bounce window: buffers below 0x08000000 (chip RAM / motherboard RAM) are not
+ * reachable by the ARM, so the driver stages their data through
+ * Z3660_REGS + PISCSI_BOUNCE_OFF. The firmware's own constant
+ * (SCSI_NO_DMA_ADDRESS in Z3660/src/memorymap.h) MUST be the same offset: the
+ * two sides stage and read the same bytes, and when they disagree the driver's
+ * copy lands in the register window, where every access is answered by the
+ * register handler instead of reading memory. That is not theoretical - the
+ * firmware moved to +0x100000 while this file still said +0x80000, and the
+ * result was the driver copying register garbage over the guest's own buffers.
+ *
+ * The window is now the single 1 MB megabyte +0x100000..+0x1FFFFF: it starts at
+ * SCSI_NO_DMA_ADDRESS and ends where the framebuffer begins. The firmware only
+ * warns (scsi.c "ERROR SCSI read/write length>0x180000") if a request overruns
+ * it, so an overrun silently scribbles on the framebuffer and back.
+ *
+ * A single I/O request can be larger than that: nothing caps io_Length on the
+ * 68k side (PISCSI_MAX_BLOCK_SIZE is unused, and de_MaxTransfer depends on the
+ * partition's DosEnvec). So stage such requests in pieces of at most
+ * PISCSI_BOUNCE_CHUNK bytes: one copy, one cache maintenance and one command
+ * per piece, each piece going to the START of the window with its own offset.
+ * This applies ONLY where the bounce is used: buffers at or above 0x08000000
+ * (CPURAM / Z3RAM) are read by the ARM directly and need no staging at all.
+ *
+ * The window itself is 1 MB, so the chunk is 512 KB: it keeps a piece inside
+ * the window with margin for a second one, and turns a 1.75 MB request into
+ * four pieces instead of one per 64 KB.
+ */
+#define PISCSI_BOUNCE_OFF   0x100000    /* MUST match SCSI_NO_DMA_ADDRESS - rtg_base */
+#define PISCSI_BOUNCE_CHUNK 0x080000    /* half the window: a piece never reaches its end */
+
+#define BOUNCE_WINDOW   ((uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF))
+
+/* Stage one piece of an outgoing (write) request. Always writes at the start
+ * of the window: the caller sends a command for this piece only. */
+static void bounce_stage(const uint8_t *src, uint32_t n)
+{
+    memcpy(BOUNCE_WINDOW, src, n);
+    /* 060<->ARM coherency: write the 060's fresh bytes back to DRAM over the
+     * piece just copied, before the ARM (or its DMA) reads the window. */
+    CacheClearE((APTR)BOUNCE_WINDOW, n, CACRF_ClearD);
+}
+
+/* Copy one piece back after a read. */
+static void bounce_unstage(uint8_t *dst, uint32_t n)
+{
+    /* Invalidate the 060's cache over the piece before reading it, so the bytes
+     * the ARM just wrote are the ones copied back. */
+    CacheClearE((APTR)BOUNCE_WINDOW, n, CACRF_ClearI | CACRF_ClearD);
+    memcpy(dst, BOUNCE_WINDOW, n);
+}
+
 //static unsigned char last_unit_num=-1;
 uint8_t piscsi_rw(struct piscsi_unit *u, struct IORequest *io) {
     struct IOStdReq *iostd = (struct IOStdReq *)io;
@@ -396,47 +476,145 @@ uint8_t piscsi_rw(struct piscsi_unit *u, struct IORequest *io) {
         case NSCMD_TD_WRITE64:
         case TD_FORMAT64:
         case NSCMD_TD_FORMAT64: {
+            if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                /* Bounce needed and the request is larger than the window:
+                 * send it in pieces, each with its own offset. */
+                uint32_t done=0;
+                while(done<len) {
+                    uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                    bounce_stage(data+done,n);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR1, io_Offset+done);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR2, n);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR4, io_Actual);
+                    WRITE_CMD(PISCSI_CMD_WRITE64,unit_num,data,n);
+                    READ_STATUS(sderr);
+                    if(sderr) break;
+                    done+=n;
+                }
+            } else {
     WRITELONG(PISCSI_CMD_WRITE_ADDR1, io_Offset);
     WRITELONG(PISCSI_CMD_WRITE_ADDR2, len);
     WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
-            if((ULONG)data<0x08000000)
-                memcpy((uint8_t *)(Z3660_REGS + 0x80000), data, len);
+            if((ULONG)data<0x08000000) {
+                memcpy((uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), data, len);
+                /* 060↔ARM cache coherency: the RTG bounce zone (PISCSI_BOUNCE_OFF) is not
+                 * guaranteed non-cacheable. Write-back to DRAM so the ARM
+                 * reads the fresh bytes the 060 just wrote. */
+                CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearD);
+            }
             WRITELONG(PISCSI_CMD_WRITE_ADDR4, io_Actual);
             WRITE_CMD(PISCSI_CMD_WRITE64,unit_num,data,len);
+            READ_STATUS(sderr);
+            }
             break;
         }
         case TD_READ64:
         case NSCMD_TD_READ64: {
+            if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                /* Bounce needed and the request is larger than the window:
+                 * fetch it in pieces, each with its own offset. */
+                uint32_t done=0;
+                while(done<len) {
+                    uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                    WRITELONG(PISCSI_CMD_READ_ADDR1, io_Offset+done);
+                    WRITELONG(PISCSI_CMD_READ_ADDR2, n);
+                    WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
+                    WRITELONG(PISCSI_CMD_READ_ADDR4, io_Actual);
+                    WRITE_CMD(PISCSI_CMD_READ64,unit_num,data,n);
+                    READ_STATUS(sderr);
+                    if(sderr) break;
+                    ULONG dma;
+                    READLONG(PISCSI_CMD_USED_DMA,dma);
+                    if(dma!=0)
+                        bounce_unstage((uint8_t *)data+done,n);
+                    done+=n;
+                }
+            } else {
     WRITELONG(PISCSI_CMD_READ_ADDR1, io_Offset);
     WRITELONG(PISCSI_CMD_READ_ADDR2, len);
     WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
             WRITELONG(PISCSI_CMD_READ_ADDR4, io_Actual);
             WRITE_CMD(PISCSI_CMD_READ64,unit_num,data,len);
+            READ_STATUS(sderr);
             ULONG dma;
             READLONG(PISCSI_CMD_USED_DMA,dma);
-            if(dma!=0)
-                memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + 0x80000), len);
+            if(dma!=0) {
+                /* 060↔ARM cache coherency: the ARM wrote the data in the RTG
+                 * zone (PISCSI_BOUNCE_OFF). Invalidate the 060 cache before reading to not
+                 * use stale lines. */
+                CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearI|CACRF_ClearD);
+                memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), len);
+            }
+            }
             break;
         }
         case TD_FORMAT:
         case CMD_WRITE: {
+            if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                /* Bounce needed and the request is larger than the window:
+                 * send it in pieces, each with its own offset. */
+                uint32_t done=0;
+                while(done<len) {
+                    uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                    bounce_stage(data+done,n);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR1, io_Offset+done);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR2, n);
+                    WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
+                    WRITE_CMD(PISCSI_CMD_WRITEBYTES,unit_num,data,n);
+                    READ_STATUS(sderr);
+                    if(sderr) break;
+                    done+=n;
+                }
+            } else {
             WRITELONG(PISCSI_CMD_WRITE_ADDR1, io_Offset);
             WRITELONG(PISCSI_CMD_WRITE_ADDR2, len);
             WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
-            if((ULONG)data<0x08000000)
-                memcpy((uint8_t *)(Z3660_REGS + 0x80000), data, len);
+            if((ULONG)data<0x08000000) {
+                memcpy((uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), data, len);
+                /* 060↔ARM cache coherency: write-back to DRAM so the ARM
+                 * reads the fresh bytes the 060 just wrote. */
+                CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearD);
+            }
             WRITE_CMD(PISCSI_CMD_WRITEBYTES,unit_num,data,len);
+            READ_STATUS(sderr);
+            }
             break;
         }
         case CMD_READ: {
+            if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                /* Bounce needed and the request is larger than the window:
+                 * fetch it in pieces, each with its own offset. */
+                uint32_t done=0;
+                while(done<len) {
+                    uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                    WRITELONG(PISCSI_CMD_READ_ADDR1, io_Offset+done);
+                    WRITELONG(PISCSI_CMD_READ_ADDR2, n);
+                    WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
+                    WRITE_CMD(PISCSI_CMD_READBYTES,unit_num,data,n);
+                    READ_STATUS(sderr);
+                    if(sderr) break;
+                    ULONG dma;
+                    READLONG(PISCSI_CMD_USED_DMA,dma);
+                    if(dma!=0)
+                        bounce_unstage((uint8_t *)data+done,n);
+                    done+=n;
+                }
+            } else {
             WRITELONG(PISCSI_CMD_READ_ADDR1, io_Offset);
             WRITELONG(PISCSI_CMD_READ_ADDR2, len);
             WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
             WRITE_CMD(PISCSI_CMD_READBYTES,unit_num,data,len);
+            READ_STATUS(sderr);
             ULONG dma;
             READLONG(PISCSI_CMD_USED_DMA,dma);
-            if(dma!=0)
-                memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + 0x80000), len);
+            if(dma!=0) {
+                /* 060↔ARM cache coherency: the ARM wrote the data in the RTG
+                 * zone (PISCSI_BOUNCE_OFF). Invalidate the 060 cache before reading. */
+                CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearI|CACRF_ClearD);
+                memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), len);
+            }
+            }
             break;
         }
     }
@@ -478,6 +656,7 @@ uint8_t piscsi_scsi(struct piscsi_unit *u, struct IORequest *io)
     uint8_t *data = (uint8_t *)scsi->scsi_Data;
     uint32_t i, block = 0, blocks = 0, maxblocks = 0;
     uint8_t err = 0;
+    uint8_t sderr = 0;
     uint8_t write = 0;
     uint32_t block_size;
 
@@ -604,26 +783,73 @@ scsireadwrite:;
             }
 */
             if (write == 0) {
+                if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                    /* Bounce needed and the request is larger than the window:
+                     * fetch it in pieces, each with its own block offset. */
+                    uint32_t done=0;
+                    while(done<len) {
+                        uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                        WRITELONG(PISCSI_CMD_READ_ADDR1, block+done/block_size);
+                        WRITELONG(PISCSI_CMD_READ_ADDR2, n);
+                        WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
+                        WRITE_CMD(PISCSI_CMD_READ,u->unit_num,data,n);
+                        READ_STATUS(sderr);
+                        if(sderr) break;
+                        ULONG dma;
+                        READLONG(PISCSI_CMD_USED_DMA,dma);
+                        if(dma!=0)
+                            bounce_unstage((uint8_t *)data+done,n);
+                        done+=n;
+                    }
+                } else {
                 WRITELONG(PISCSI_CMD_READ_ADDR1, block);
                 WRITELONG(PISCSI_CMD_READ_ADDR2, len);
                 WRITELONG(PISCSI_CMD_READ_ADDR3, (uint32_t)data);
                 WRITE_CMD(PISCSI_CMD_READ,u->unit_num,data,len);
+                READ_STATUS(sderr);
                 ULONG dma;
                 READLONG(PISCSI_CMD_USED_DMA,dma);
-                if(dma!=0)
-                    memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + 0x80000), len);
+                if(dma!=0) {
+                    /* 060-ARM cache coherency: the ARM wrote the data in the
+                     * RTG zone (PISCSI_BOUNCE_OFF). Invalidate the 060 cache before reading. */
+                    CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearI|CACRF_ClearD);
+                    memcpy((uint8_t *)data,(uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), len);
+                }
+                }
             }
             else {
-                if((ULONG)data<0x08000000)
-                    memcpy((uint8_t *)(Z3660_REGS + 0x80000), data, len);
+                if((ULONG)data<0x08000000 && len>PISCSI_BOUNCE_CHUNK) {
+                    /* Bounce needed and the request is larger than the window:
+                     * send it in pieces, each with its own block offset. */
+                    uint32_t done=0;
+                    while(done<len) {
+                        uint32_t n=len-done>PISCSI_BOUNCE_CHUNK?PISCSI_BOUNCE_CHUNK:len-done;
+                        bounce_stage(data+done,n);
+                        WRITELONG(PISCSI_CMD_WRITE_ADDR1, block+done/block_size);
+                        WRITELONG(PISCSI_CMD_WRITE_ADDR2, n);
+                        WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
+                        WRITE_CMD(PISCSI_CMD_WRITE,u->unit_num,data,n);
+                        READ_STATUS(sderr);
+                        if(sderr) break;
+                        done+=n;
+                    }
+                } else {
+                if((ULONG)data<0x08000000) {
+                    memcpy((uint8_t *)(Z3660_REGS + PISCSI_BOUNCE_OFF), data, len);
+                    /* 060-ARM cache coherency: write-back to DRAM so the ARM
+                     * reads the fresh bytes the 060 just wrote. */
+                    CacheClearE((APTR)(Z3660_REGS + PISCSI_BOUNCE_OFF), len, CACRF_ClearD);
+                }
                 WRITELONG(PISCSI_CMD_WRITE_ADDR1, block);
                 WRITELONG(PISCSI_CMD_WRITE_ADDR2, len);
                 WRITELONG(PISCSI_CMD_WRITE_ADDR3, (uint32_t)data);
                 WRITE_CMD(PISCSI_CMD_WRITE,u->unit_num,data,len);
+                READ_STATUS(sderr);
+                }
             }
 
             scsi->scsi_Actual = scsi->scsi_Length;
-            err = 0;
+            err = sderr ? IOERR_BADADDRESS : 0;
             break;
         
         case SCSICMD_READ_CAPACITY_10:

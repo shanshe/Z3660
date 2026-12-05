@@ -8,7 +8,7 @@
 /*
  * MNT ZZ9000 Amiga Graphics Card Driver (ZZ9000.card)
  *
- * Copyright (C) 2016-2023, Lukas F. Hartmann <lukas@mntre.com>
+ * Copyright (C) 2016-2026, Lucie L. Hartmann <lucie@mntre.com>
  *                                       MNT Research GmbH, Berlin
  *                                       https://mntre.com
  * Copyright (C) 2021,         Bjorn Astrom <beeanyew@gmail.com>
@@ -63,15 +63,23 @@ struct GFXBase {
     char *Name;
 };
 
+/*
+ * Debug output. Enabled with -DDEBUG (see Makefile DEBUG=1).
+ * kprintf() is from clib/debug_protos.h.
+ */
+#ifdef DEBUG
+#define KPrintF(...) kprintf(__VA_ARGS__)
+#else
 #define KPrintF(...)
+#endif
 #define __saveds__
 
 #define DEVICE_VERSION 1
-#define DEVICE_REVISION 4
+#define DEVICE_REVISION 5
 #define DEVICE_PRIORITY 0
 #define DEVICE_ID_STRING "$VER Z3660.card " XSTR(DEVICE_VERSION) "." XSTR(DEVICE_REVISION) " " DEVICE_DATE
 #define DEVICE_NAME "Z3660.card"
-#define DEVICE_DATE "(17.07.2025)"
+#define DEVICE_DATE "(23.07.2026)"
 
 int __attribute__((no_reorder)) _start()
 {
@@ -121,7 +129,7 @@ char dummies[128];
 #define CARDFLAG_ZORRO_3 1
 // Place scratch area right after framebuffer? Might be a horrible idea.
 #define Z3660_FRAMEBUF_ADDR 0x00200000
-#define Z3660_MEMBASE_ADDR 0x00200000
+#define Z3660_MEMBASE_ADDR  0x00200000
 #define Z3_GFXDATA_ADDR    (0x03200000 - Z3660_MEMBASE_ADDR)
 #define Z3_TEMPLATE_ADDR   (0x03210000 - Z3660_MEMBASE_ADDR)
 #define ZZVMODE_800x600 1
@@ -132,6 +140,8 @@ char dummies[128];
 #define ZZ_CARD_DATA_MONITOR_SWITCH 3
 #define ZZ_CARD_DATA_DISPLAY_ENABLED 4
 #define ZZ_CARD_DATA_SECONDARY_PALETTE 5
+
+#define gfxdata zz_gfxdata(b)
 
 /*
  * Only advertise formats the firmware/video formatter interprets natively.
@@ -145,6 +155,19 @@ char dummies[128];
           RTG_COLOR_FORMAT_BGRA    )
 
 struct ExecBase *SysBase;
+
+/*
+ * SysBase lives at the fixed address 0x4. GCC models the deref as indexing an
+ * array of size zero and flags a false -Warray-bounds, so silence it locally.
+ */
+static inline struct ExecBase *getSysbase(void)
+{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+   struct ExecBase *sb = *(struct ExecBase **)4L;
+#pragma GCC diagnostic pop
+   return sb;
+}
 
 static inline volatile struct GFXData *zz_gfxdata(struct BoardInfo *b) {
    return (volatile struct GFXData *)b->CardData[ZZ_CARD_DATA_GFXDATA];
@@ -198,8 +221,21 @@ static inline BOOL supported_rgb_format(RGBFTYPE format) {
    return (ZZ_SUPPORTED_RGB_FORMATS & (1UL << format)) != 0;
 }
 
+static inline UWORD abs_word(WORD value) {
+   return (value < 0) ? (UWORD)(-((LONG)value)) : (UWORD)value;
+}
+
+static inline UWORD line_length(const struct Line *line) {
+   if (line->Length)
+      return line->Length;
+
+   UWORD dx = abs_word(line->dX);
+   UWORD dy = abs_word(line->dY);
+   return (dx >= dy) ? dx : dy;
+}
+
 static inline uint16_t planar_line_bytes(SHORT x, SHORT w) {
-	return ((((UWORD)x) & 0x07) + (UWORD)w + 7) >> 3;
+   return ((((UWORD)x) & 0x07) + (UWORD)w + 7) >> 3;
 }
 
 static inline uint16_t planar_line_bytes_padded(SHORT w) {
@@ -211,7 +247,7 @@ static inline uint16_t planar_line_bytes_padded(SHORT w) {
 #define ZZ_REGS_WRITE(b, c) do{registers[(b)>>2]=(c);}while(0)
 #define ZZ_REGS_READ(b) registers[(b)>>2]
 
-/*
+#if 0
 // Assuming that it takes longer to write the same value through slow ZorroII register access again
 // than comparing it with a cached value in FAST RAM, these routines should speed up things a lot.
 static inline void writeBlitterSrcOffset(MNTZZ9KRegs* registers, ULONG offset) {
@@ -259,11 +295,26 @@ static inline void writeBlitterUser1(MNTZZ9KRegs* registers, UWORD value) {
    }
 }
 
+/* USER1 doubles as the selector for set_feature_status. Feature commands must
+ * always reach the card, then leave USER1 invalid in the blitter cache because
+ * the selector is not a reusable blitter operand. */
+static inline void selectCardFeature(MNTZZ9KRegs* registers, UWORD feature) {
+   zzwrite16(&registers->blitter_user1, feature);
+   blitter_cache_invalidate(&blitter_register_cache, registers,
+      BLITTER_CACHE_USER1);
+}
+
 static inline void writeBlitterUser2(MNTZZ9KRegs* registers, UWORD value) {
    if (blitter_cache_write16_needed(&blitter_register_cache, registers,
          BLITTER_CACHE_USER2, &blitter_register_cache.user2, value)) {
       zzwrite16(&registers->blitter_user2, value);
    }
+}
+
+/* The line work-variable seed changes almost every line, so caching it would
+ * never hit; write it through directly. */
+static inline void writeBlitterUser3(MNTZZ9KRegs* registers, UWORD value) {
+   zzwrite16(&registers->blitter_user3, value);
 }
 
 static inline void writeBlitterDstPitch(MNTZZ9KRegs* registers, UWORD dstpitch) {
@@ -329,7 +380,7 @@ static inline void writeBlitterY3(MNTZZ9KRegs* registers, UWORD y) {
       old = y;
    }
 }
-*/
+#endif
 
 // useful for debugging
 void waitclick() {
@@ -355,7 +406,7 @@ __saveds struct GFXBase* __attribute__((used)) InitLib(__REGA6(struct ExecBase *
    _gfxbase->libNode.lib_Revision = DEVICE_REVISION;
    _gfxbase->libNode.lib_IdString = device_id_string;
    _gfxbase->Name = gfxname;
-   SysBase = *(struct ExecBase **)4L;
+   SysBase = getSysbase();
    return _gfxbase;
 }
 
@@ -382,7 +433,7 @@ BPTR __saveds __attribute__((used)) CloseLib(__REGA6(struct GFXBase *gfxbase))
 BPTR __saveds __attribute__((used)) ExpungeLib(__REGA6(struct GFXBase *exb))
 {
    BPTR seglist;
-   struct ExecBase *SysBase = *(struct ExecBase **)4L;
+   struct ExecBase *SysBase = getSysbase();
 
    if(!exb->libNode.lib_OpenCnt) {
       ULONG negsize, possize, fullsize;
@@ -421,7 +472,7 @@ int __attribute__((used)) FindCard(__REGA0(struct BoardInfo* b)) {
    struct ExpansionBase *ExpansionBase = NULL;
    struct DOSBase *DOSBase = NULL;
    struct IntuitionBase *IntuitionBase = NULL;
-   struct ExecBase *SysBase = *(struct ExecBase **)4L;
+   struct ExecBase *SysBase = getSysbase();
    LONG zorro_version = 0;
    LONG fwrev_major = 0;
    LONG fwrev_minor = 0;
@@ -452,7 +503,7 @@ int __attribute__((used)) FindCard(__REGA0(struct BoardInfo* b)) {
 //      KPrintF((CONST_STRPTR)"Z3660 not found. Looking at $10000000 if it is there...\n");
       new_zz_cd = (struct ConfigDev*)malloc(sizeof(struct ConfigDev));
       memset(new_zz_cd, 0, sizeof(struct ConfigDev));
-      while(last_CD=FindConfigDev(last_CD,-1L,-1L)) /* search for all ConfigDevs */
+      while((last_CD=FindConfigDev(last_CD,-1L,-1L))) /* search for all ConfigDevs */
       {
          if(last_CD->cd_NextCD==NULL)
          {
@@ -571,14 +622,17 @@ int __attribute__((used)) FindCard(__REGA0(struct BoardInfo* b)) {
 
       if ((f = Open((APTR)"ENV:Z3660-NS-VSYNC", MODE_OLDFILE))) {
          Close(f);
-         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
+         gfxdata->user[0]=CARD_FEATURE_NONSTANDARD_VSYNC;
+//         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
          ZZ_REGS_WRITE(REG_ZZ_SET_FEATURE, 1);
       } else if ((f = Open((APTR)"ENV:Z3660-NS-VSYNC-NTSC", MODE_OLDFILE))) {
          Close(f);
-         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
+         gfxdata->user[0]=CARD_FEATURE_NONSTANDARD_VSYNC;
+//         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
          ZZ_REGS_WRITE(REG_ZZ_SET_FEATURE, 2);
       } else {
-         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
+         gfxdata->user[0]=CARD_FEATURE_NONSTANDARD_VSYNC;
+//         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_NONSTANDARD_VSYNC);
          ZZ_REGS_WRITE(REG_ZZ_SET_FEATURE, 0);
       }
 
@@ -594,8 +648,6 @@ int __attribute__((used)) FindCard(__REGA0(struct BoardInfo* b)) {
    
    return(1);
 }
-
-#define gfxdata zz_gfxdata(b)
 
 int __attribute__((used)) InitCard(__REGA0(struct BoardInfo* b)) {
    int i;
@@ -752,18 +804,18 @@ APTR CreateFeature(__REGA0(struct BoardInfo *bi), __REGD0(ULONG type), __REGA1(s
    KPrintF((CONST_STRPTR)"CreateFeature type %lu\n", type);
    KPrintF((CONST_STRPTR)"tags 0x%08lX\n", (ULONG)tags);
     
-   // Verificar que el tipo de feature es soportado
+   // Check that the feature type is supported
    if (type != SFT_VIDEOWINDOW && type != SFT_MEMORYWINDOW)
       return NULL;
 
-   // Reservar memoria para la estructura interna del overlay
+   // Allocate memory for the overlay's internal structure
    overlay = (struct Z3660Overlay *)AllocVec(sizeof(struct Z3660Overlay), MEMF_CLEAR);
    if (!overlay)
       return NULL;
 
    KPrintF((CONST_STRPTR)"Overlay struct allocated at 0x%lx\n", overlay);
 
-   // Inicializar la estructura
+   // Initialize the structure
    memset(overlay, 0, sizeof(struct Z3660Overlay));
    overlay->type = type;
    overlay->active = FALSE;
@@ -772,7 +824,9 @@ APTR CreateFeature(__REGA0(struct BoardInfo *bi), __REGD0(ULONG type), __REGA1(s
    struct TagItem *tagPtr = (struct TagItem *)tags;
    KPrintF((CONST_STRPTR)"tags 0x%08lX\n", (ULONG)tags);
    KPrintF((CONST_STRPTR)"tagPtr 0x%08lX\n", (ULONG)tagPtr);
+#ifdef DEBUG
    uint32_t tag_counter = 0;
+#endif
    while (tagPtr->ti_Tag != TAG_DONE && tagPtr->ti_Tag != TAG_END) {
       switch (tagPtr->ti_Tag) {
          case TAG_MORE:
@@ -986,15 +1040,19 @@ APTR CreateFeature(__REGA0(struct BoardInfo *bi), __REGD0(ULONG type), __REGA1(s
             break;
       }
       tagPtr++;
+#ifdef DEBUG
       tag_counter++;
+#endif
    }
+#ifdef DEBUG
    KPrintF((CONST_STRPTR)"tag_counter %ld\n", tag_counter);
+#endif
 
-   // Guardar la estructura en la data privada del driver
+   // Store the structure in the driver's private data
    overlay->next = (struct Z3660Overlay *)bi->CardData[0];
    bi->CardData[0] = (ULONG) overlay;
    
-   // Marcar que tenemos un overlay activo
+   // Mark that we have an active overlay
    bi->Flags |= BIF_VIDEOWINDOW;
    KPrintF((CONST_STRPTR)"Overlay created successfully.\n");
 
@@ -1004,15 +1062,15 @@ int ConvertToZ3660Format(RGBFTYPE format)
 {
     switch (format) {
         case RGBFB_CLUT:
-            return 0x00; // Formato Z3660 para 8bpp CLUT
+            return 0x00; // Z3660 Format for 8bpp CLUT
         case RGBFB_R5G6B5:
-            return 0x05; // Formato Z3660 para 16bpp R5G6B5
+            return 0x05; // Z3660 Format for 16bpp R5G6B5
         case RGBFB_R5G5B5:
-            return 0x04; // Formato Z3660 para 15bpp R5G5B5
+            return 0x04; // Z3660 Format for 15bpp R5G5B5
         case RGBFB_A8R8G8B8:
-            return 0x0A; // Formato Z3660 para 32bpp ARGB
+            return 0x0A; // Z3660 Format for 32bpp ARGB
         default:
-            return 0x00; // Por defecto, usar 8bpp CLUT
+            return 0x00; // by default, use 8bpp CLUT
     }
 }
 ULONG SetFeatureAttrs(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __REGD0(ULONG type), __REGA2(struct TagItem *tags))
@@ -1026,13 +1084,13 @@ ULONG SetFeatureAttrs(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __RE
    if (!overlay || overlay->type != type)
       return 0;
 /*    
-   // Guardar valores actuales para detectar cambios
+   // Save current values to detect changes
    old_left = overlay->left;
    old_top = overlay->top;
    old_width = overlay->width;
    old_height = overlay->height;
 */
-   // Procesar cada tag
+   // Process each tag
    while (tags->ti_Tag != TAG_DONE && tags->ti_Tag != TAG_END) {
       result++;
       switch ((ULONG)tags->ti_Tag) {
@@ -1100,15 +1158,15 @@ ULONG SetFeatureAttrs(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __RE
                
          case FA_Occlusion:
             overlay->occlusion = (BOOL)tags->ti_Data;
-            // Si la ventana est?? siendo ocultada, desactivar temporalmente
+            // If the window is being hidden, temporarily disable it
             if (overlay->occlusion && overlay->active) {
-               // Desactivar overlay
+               // Disable overlay
                KPrintF((CONST_STRPTR)"SetFeatureAttrs: FA_Occlusion TRUE, disabling overlay\n");               
                ZZ_REGS_WRITE(REG_ZZ_OVERLAY_ENABLE, 0);
                overlay->active = FALSE;
             }
             else if (!overlay->occlusion && !overlay->active) {
-               // Reactivar overlay
+               // Re-enable overlay
                KPrintF((CONST_STRPTR)"SetFeatureAttrs: FA_Occlusion FALSE, enabling overlay\n");
                ZZ_REGS_WRITE(REG_ZZ_OVERLAY_ENABLE, 1);
                overlay->active = TRUE;
@@ -1192,7 +1250,7 @@ ULONG SetFeatureAttrs(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __RE
          ZZ_REGS_WRITE(REG_ZZ_OVERLAY_BASE, mem_offset);
       }
         
-      // Activar el overlay si no est?? activo
+      // Enable the overlay if it is not active
       if (!overlay->active) {
          overlay->active = TRUE;
          ZZ_REGS_WRITE(REG_ZZ_OVERLAY_ENABLE, 1);
@@ -1311,11 +1369,11 @@ ULONG GetFeatureAttrs(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __RE
 case P96PIP_SourceBitMap:
     KPrintF((CONST_STRPTR)"P96PIP_SourceBitMap RECIBIDO\n");
     KPrintF((CONST_STRPTR)"Direcci??n destino REAL: 0x%08lX\n", (ULONG)tags->ti_Data);
-    KPrintF((CONST_STRPTR)"Contenido ANTES: 0x%08lX\n", tags->ti_Data ? *((ULONG*)tags->ti_Data) : 0xFFFFFFFF);
+    KPrintF((CONST_STRPTR)"Content BEFORE: 0x%08lX\n", tags->ti_Data ? *((ULONG*)tags->ti_Data) : 0xFFFFFFFF);
     
     if (tags->ti_Data) {
         *((APTR *)tags->ti_Data) = (APTR)0x50200000L;
-        KPrintF((CONST_STRPTR)"Contenido DESPUES: 0x%08lX\n", *((ULONG*)tags->ti_Data));
+        KPrintF((CONST_STRPTR)"Content AFTER: 0x%08lX\n", *((ULONG*)tags->ti_Data));
     }
     
     break;
@@ -1382,7 +1440,7 @@ UWORD DeleteFeature(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __REGD
       ZZ_REGS_WRITE(REG_ZZ_OVERLAY_ENABLE, 0);
    }
    
-   // Eliminar de la lista de overlays activos
+   // Remove from the active overlay list
    ptr = (struct Z3660Overlay **)&bi->CardData[0];
    while (*ptr) {
       if (*ptr == overlay) {
@@ -1406,7 +1464,7 @@ UWORD DeleteFeature(__REGA0(struct BoardInfo *bi), __REGA1(APTR feature), __REGD
    if ((APTR)bi->CardData[0] == NULL)
       bi->Flags &= ~BIF_VIDEOWINDOW;
    
-   return 1; // ??xito
+   return 1; // success
 }
 
 // None of these five really have to do anything.
@@ -1680,23 +1738,13 @@ void SetPanning(__REGA0(struct BoardInfo *b), __REGA1(UBYTE *addr), __REGD0(UWOR
 //   {
 //    ... make something with height?  
 //   }
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[0] = ((uint32_t)addr - (uint32_t)b->MemoryBase);
-
-      gfxdata->x[0] = x_offset;
-      gfxdata->y[0] = y_offset;
-      gfxdata->x[1] = width;
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8)panning_colormode(mnt_colormode(format));
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_PAN);
-   } else {
-      uint32_t offset = ((uint32_t)addr - (uint32_t)b->MemoryBase);
-
-      ZZ_REGS_WRITE(REG_ZZ_X1, x_offset);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y_offset);
-      ZZ_REGS_WRITE(REG_ZZ_X2, width);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, panning_colormode(mnt_colormode(format)));
-      ZZ_REGS_WRITE(REG_ZZ_PAN, offset);
-   }
+   uint32_t offset = ((uint32_t)addr - (uint32_t)b->MemoryBase);
+   gfxdata->offset[0] = offset;
+   gfxdata->x[0] = x_offset;
+   gfxdata->y[0] = y_offset;
+   gfxdata->x[1] = width;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8)panning_colormode(mnt_colormode(format));
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_PAN);
 }
 
 void SetColorArray(__REGA0(struct BoardInfo *b), __REGD0(UWORD start), __REGD1(UWORD num)) {
@@ -1707,38 +1755,26 @@ void SetColorArray(__REGA0(struct BoardInfo *b), __REGD0(UWORD start), __REGD1(U
    struct CLUTEntry *clut = (start >= 256) ? b->SecondaryCLUT : b->CLUT;
    UWORD count = (num > 256) ? 256 : num;
    KPrintF((CONST_STRPTR)"SetColorArray start %ld num %ld\n", (int32_t)start, (int32_t)num);
-   KPrintF((CONST_STRPTR)"j %ld\n", (int32_t)j);
 
    if (start >= 256) {
       // Select secondary palette if start index is above 255
       if (!b->CardData[ZZ_CARD_DATA_SECONDARY_PALETTE]) {
-         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_SECONDARY_PALETTE);
+         gfxdata->user[0]=CARD_FEATURE_SECONDARY_PALETTE;
+//         ZZ_REGS_WRITE(REG_ZZ_USER1, CARD_FEATURE_SECONDARY_PALETTE);
          ZZ_REGS_WRITE(REG_ZZ_SET_FEATURE, 1);
          b->CardData[ZZ_CARD_DATA_SECONDARY_PALETTE] = 1;
       }
    }
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      for (int i = 0; i < count; i++) {
-         int ci = (start + i) & 0xFF;
-         gfxdata->clut1[i * 3]     = clut[ci].Red;
-         gfxdata->clut1[i * 3 + 1] = clut[ci].Green;
-         gfxdata->clut1[i * 3 + 2] = clut[ci].Blue;
-      }
-      gfxdata->user[0] = start;
-      gfxdata->user[1] = count;
-      gfxdata->u8_user[0] = (start >= 256) ? 1 : 0;
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SET_PALETTE);
-   } else {
-      int op = (start >= 256) ? 19 : 3; // 3 OP_PALETTE, 19 OP_PALETTE_HI
-      for (int i = 0; i < count; i++) {
-         int ci = (start + i) & 0xFF;
-         uint32_t xrgb = ((uint32_t)ci << 24) | ((uint32_t)clut[ci].Red << 16) | ((uint32_t)clut[ci].Green << 8) | ((uint32_t)clut[ci].Blue);
-         KPrintF((CONST_STRPTR)"Setting color index %ld: R=%d G=%d B=%d\n", (int32_t)ci, clut[ci].Red, clut[ci].Green, clut[ci].Blue);
-         ZZ_REGS_WRITE(REG_ZZ_OP_DATA,xrgb);
-         ZZ_REGS_WRITE(REG_ZZ_OP,op);
-//         ZZ_REGS_WRITE(REG_ZZ_OP_NOP,0); // NOP
-      }
+   for (int i = 0; i < count; i++) {
+      int ci = (start + i) & 0xFF;
+      gfxdata->clut1[i * 3]     = clut[ci].Red;
+      gfxdata->clut1[i * 3 + 1] = clut[ci].Green;
+      gfxdata->clut1[i * 3 + 2] = clut[ci].Blue;
    }
+   gfxdata->user[0] = start;
+   gfxdata->user[1] = count;
+   gfxdata->u8_user[0] = (start >= 256) ? 1 : 0;
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SET_PALETTE);
 }
 
 uint16_t calc_pitch_bytes(uint16_t w, uint16_t colormode) {
@@ -1752,7 +1788,7 @@ uint16_t calc_pitch_bytes(uint16_t w, uint16_t colormode) {
          return w << 2;
    }
 
-	return 0;
+   return 0;
 }
 
 uint16_t pitch_to_shift(uint16_t p) {
@@ -1770,8 +1806,8 @@ UWORD CalculateBytesPerRow(__REGA0(struct BoardInfo *b), __REGD0(UWORD width), _
    (void)mode_info;
    if (!b)
       return 0;
-	if (!supported_rgb_format(format))
-		return 0;
+   if (!supported_rgb_format(format))
+      return 0;
 
    return calc_pitch_bytes(width, mnt_colormode(format));
 }
@@ -1791,13 +1827,13 @@ ULONG GetCompatibleFormats(__REGA0(struct BoardInfo *b), __REGD7(RGBFTYPE format
 }
 
 UWORD SetDisplay(__REGA0(struct BoardInfo *b), __REGD0(UWORD enabled)) {
-	UWORD old = b ? (UWORD)b->CardData[ZZ_CARD_DATA_DISPLAY_ENABLED] : 1;
+   UWORD old = b ? (UWORD)b->CardData[ZZ_CARD_DATA_DISPLAY_ENABLED] : 1;
 
-	if (b)
-		b->CardData[ZZ_CARD_DATA_DISPLAY_ENABLED] = enabled ? 1 : 0;
-	// No firmware display-blanking register is exposed; keep sync and report
-	// the previous logical state as required by the P96 callback contract.
-	return old;
+   if (b)
+      b->CardData[ZZ_CARD_DATA_DISPLAY_ENABLED] = enabled ? 1 : 0;
+   // No firmware display-blanking register is exposed; keep sync and report
+   // the previous logical state as required by the P96 callback contract.
+   return old;
 }
 // ResolvePixelClock - computes a pixel clock index from a target frequency
 // Inputs:
@@ -1876,34 +1912,21 @@ void FillRect(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REG
    if (w<1 || h<1) return;
 
    uint32_t* registers =(uint32_t*)b->RegisterBase;
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[GFXDATA_DST] = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)mnt_colormode(r->RGBFormat);
-      gfxdata->mask = mask;
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
 
-      gfxdata->rgb[0] = color;
-      gfxdata->x[0] = x;
-      gfxdata->x[1] = w;
-      gfxdata->y[0] = y;
-      gfxdata->y[1] = h;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)mnt_colormode(r->RGBFormat);
+   gfxdata->mask = mask;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_FILLRECT);
-   } else {
-      uint32_t* registers =(uint32_t*)b->RegisterBase;
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
+   gfxdata->rgb[0] = color;
+   gfxdata->x[0] = x;
+   gfxdata->x[1] = w;
+   gfxdata->y[0] = y;
+   gfxdata->y[1] = h;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-      ZZ_REGS_WRITE(REG_ZZ_RGB, color);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, mnt_colormode(r->RGBFormat));
-      ZZ_REGS_WRITE(REG_ZZ_X1, x);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-      ZZ_REGS_WRITE(REG_ZZ_FILLRECT, mask);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_FILLRECT);
 }
 
 void InvertRect(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REGD0(WORD x), __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h), __REGD4(UBYTE mask), __REGD7(RGBFTYPE format)) {
@@ -1919,33 +1942,20 @@ void InvertRect(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __R
    }
    mask = direct_color_mask(colormode, mask);
    uint32_t* registers =(uint32_t*)b->RegisterBase;
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[GFXDATA_DST] = (uint32_t)r->Memory - (uint32_t)b->MemoryBase;
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
-      gfxdata->mask = mask;
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
 
-      gfxdata->x[0] = x;
-      gfxdata->x[1] = w;
-      gfxdata->y[0] = y;
-      gfxdata->y[1] = h;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
+   gfxdata->mask = mask;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_INVERTRECT);
-   } else {
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
+   gfxdata->x[0] = x;
+   gfxdata->x[1] = w;
+   gfxdata->y[0] = y;
+   gfxdata->y[1] = h;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, mnt_colormode(r->RGBFormat));
-
-      ZZ_REGS_WRITE(REG_ZZ_X1, x);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-
-      ZZ_REGS_WRITE(REG_ZZ_INVERTRECT, mask);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_INVERTRECT);
 }
 
 // This function shall copy a rectangular image region in the video RAM.
@@ -1961,52 +1971,33 @@ void BlitRect(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REG
       return;
    }
    uint32_t* registers =(uint32_t*)b->RegisterBase;
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
+   // RenderInfo describes the video RAM containing the source and target rectangle,
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->offset[GFXDATA_SRC] = offset;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
 
-      // RenderInfo describes the video RAM containing the source and target rectangle,
-      gfxdata->offset[GFXDATA_DST] = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->offset[GFXDATA_SRC] = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   // x/y are the top-left edge of the source rectangle,
+   gfxdata->x[2] = x;
+   gfxdata->y[2] = y;
 
-      // x/y are the top-left edge of the source rectangle,
-      gfxdata->x[2] = x;
-      gfxdata->y[2] = y;
+   // dx/dy the top-left edge of the destination rectangle,
+   gfxdata->x[0] = dx;
+   gfxdata->y[0] = dy;
 
-      // dx/dy the top-left edge of the destination rectangle,
-      gfxdata->x[0] = dx;
-      gfxdata->y[0] = dy;
+   // and w/h the dimensions of the rectangle to copy.
+   gfxdata->x[1] = w;
+   gfxdata->y[1] = h;
 
-      // and w/h the dimensions of the rectangle to copy.
-      gfxdata->x[1] = w;
-      gfxdata->y[1] = h;
+   // RGBFormat is the format of the source (and destination); this format shall not be taken from the RenderInfo.
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
 
-      // RGBFormat is the format of the source (and destination); this format shall not be taken from the RenderInfo.
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
+   // Mask is a bitmask that defines which (logical) planes are affected by the copy for planar or chunky bitmaps. It can be ignored for direct color modes.
+   gfxdata->mask = mask;
 
-      // Mask is a bitmask that defines which (logical) planes are affected by the copy for planar or chunky bitmaps. It can be ignored for direct color modes.
-      gfxdata->mask = mask;
-
-      // Source and destination rectangle may be overlapping, a proper copy operation shall be performed in either case.
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_COPYRECT);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_Y1, dy);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, y);
-
-      ZZ_REGS_WRITE(REG_ZZ_X1, dx);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_X3, x);
-
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, colormode | (mask << 8));
-
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, offset);
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-
-      ZZ_REGS_WRITE(REG_ZZ_COPYRECT, 1);
-   }
+   // Source and destination rectangle may be overlapping, a proper copy operation shall be performed in either case.
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_COPYRECT);
 }
 
 // This function shall copy one rectangle in video RAM to another rectangle in video RAM using a mode given in d6. A mask is not applied.
@@ -2022,55 +2013,35 @@ void BlitRectNoMaskComplete(__REGA0(struct BoardInfo *b), __REGA1(struct RenderI
       return;
    }
    uint32_t* registers =(uint32_t*)b->RegisterBase;
+   uint32_t offset_rs = ((uint32_t)rs->Memory - (uint32_t)b->MemoryBase);
+   uint32_t offset_rt = ((uint32_t)rt->Memory - (uint32_t)b->MemoryBase);
 
    // b->BlitRectNoMaskCompleteDefault(b, rs, rt, x, y, dx, dy, w, h, minterm, format);
    // return;
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      // The source region in video RAM is given by the source RenderInfo in a1 and a position within it in x and y.
-      gfxdata->x[2] = x;
-      gfxdata->y[2] = y;
-      gfxdata->offset[GFXDATA_SRC] = ((uint32_t)rs->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->pitch[GFXDATA_SRC] = (rs->BytesPerRow >> 2);
+   // The source region in video RAM is given by the source RenderInfo in a1 and a position within it in x and y.
+   gfxdata->x[2] = x;
+   gfxdata->y[2] = y;
+   gfxdata->offset[GFXDATA_SRC] = offset_rs;
+   gfxdata->pitch[GFXDATA_SRC] = (rs->BytesPerRow >> 2);
 
-      // The destination region in video RAM is given by the destinaton RenderInfo in a2 and a position within it in dx and dy.
-      gfxdata->x[0] = dx;
-      gfxdata->y[0] = dy;
-      gfxdata->offset[GFXDATA_DST] = ((uint32_t)rt->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->pitch[GFXDATA_DST] = (rt->BytesPerRow >> 2);
+   // The destination region in video RAM is given by the destinaton RenderInfo in a2 and a position within it in dx and dy.
+   gfxdata->x[0] = dx;
+   gfxdata->y[0] = dy;
+   gfxdata->offset[GFXDATA_DST] = offset_rt;
+   gfxdata->pitch[GFXDATA_DST] = (rt->BytesPerRow >> 2);
 
-      // The dimension of the rectangle to copy is in w and h.
-      gfxdata->x[1] = w;
-      gfxdata->y[1] = h;
+   // The dimension of the rectangle to copy is in w and h.
+   gfxdata->x[1] = w;
+   gfxdata->y[1] = h;
 
-      // The mode is in register d6, it uses the Amiga Blitter MinTerms encoding of the graphics.library.
-      gfxdata->minterm = minterm;
+   // The mode is in register d6, it uses the Amiga Blitter MinTerms encoding of the graphics.library.
+   gfxdata->minterm = minterm;
 
-      // The common RGBFormat of source and destination is in register d7, it shall not be taken from the source or destination RenderInfo.
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = colormode;
+   // The common RGBFormat of source and destination is in register d7, it shall not be taken from the source or destination RenderInfo.
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_COPYRECT_NOMASK);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_Y1, dy);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, y);
-
-      ZZ_REGS_WRITE(REG_ZZ_X1, dx);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_X3, x);
-
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, colormode | (minterm << 8));
-
-      ZZ_REGS_WRITE(REG_ZZ_SRC_PITCH, rs->BytesPerRow >> 2);
-      uint32_t offset = ((uint32_t)rs->Memory - (uint32_t)b->MemoryBase);
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, offset);
-
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, rt->BytesPerRow >> 2);
-      offset = ((uint32_t)rt->Memory - (uint32_t)b->MemoryBase);
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-
-      ZZ_REGS_WRITE(REG_ZZ_COPYRECT, 2);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_COPYRECT_NOMASK);
 }
 
 void BlitTemplate (__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REGA2(struct Template *t), __REGD0(WORD x), __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h), __REGD4(UBYTE mask), __REGD7(RGBFTYPE format)) {
@@ -2088,15 +2059,7 @@ void BlitTemplate (__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), 
    mask = direct_color_mask(colormode, mask);
    uint32_t* registers = (uint32_t *)b->RegisterBase;
 
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-       ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-   }
-
    uint32_t zz_template_addr = Z3_TEMPLATE_ADDR;
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      zz_template_addr = b->MemorySize;
-   }
 
    /* BytesPerRow is the offset from one template line to the next, not a
     * size, and P96 does pass 0: the template is then a single line that
@@ -2107,48 +2070,31 @@ void BlitTemplate (__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), 
    uint32_t template_bytes =
       t->BytesPerRow ? (uint32_t)t->BytesPerRow * (uint32_t)h : row_bytes;
    memcpy((uint8_t*)(((uint32_t)b->MemoryBase)+zz_template_addr), t->Memory, template_bytes);
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->x[0] = x;
-      gfxdata->x[1] = w;
-      gfxdata->x[2] = t->XOffset;
-      gfxdata->y[0] = y;
-      gfxdata->y[1] = h;
+   gfxdata->x[0] = x;
+   gfxdata->x[1] = w;
+   gfxdata->x[2] = t->XOffset;
+   gfxdata->y[0] = y;
+   gfxdata->y[1] = h;
 
-      gfxdata->offset[GFXDATA_DST] = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
-      gfxdata->pitch[GFXDATA_DST] = r->BytesPerRow;
-      gfxdata->pitch[GFXDATA_SRC] = t->BytesPerRow;
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
+   gfxdata->pitch[GFXDATA_DST] = r->BytesPerRow;
+   gfxdata->pitch[GFXDATA_SRC] = t->BytesPerRow;
 
-      gfxdata->rgb[0] = t->FgPen;
-      gfxdata->rgb[1] = t->BgPen;
+   gfxdata->rgb[0] = t->FgPen;
+   gfxdata->rgb[1] = t->BgPen;
 
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
-      gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = t->DrawMode;
-      gfxdata->mask = mask;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
+   gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = t->DrawMode;
+   gfxdata->mask = mask;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_RECT_TEMPLATE);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, zz_template_addr);
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_RECT_TEMPLATE);
 
-      ZZ_REGS_WRITE(REG_ZZ_RGB, t->FgPen);
-      ZZ_REGS_WRITE(REG_ZZ_RGB2, t->BgPen);
-
-      ZZ_REGS_WRITE(REG_ZZ_SRC_PITCH, t->BytesPerRow);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, colormode | (t->DrawMode << 8));
-      ZZ_REGS_WRITE(REG_ZZ_X1, x);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-      ZZ_REGS_WRITE(REG_ZZ_X3, t->XOffset);
-
-      ZZ_REGS_WRITE(REG_ZZ_FILLTEMPLATE, mask);
-   }
 }
 
 void BlitPattern(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REGA2(struct Pattern *pat), __REGD0(WORD x), __REGD1(WORD y), __REGD2(WORD w), __REGD3(WORD h), __REGD4(UBYTE mask), __REGD7(RGBFTYPE format)) {
-   (void)format;
    if (!b || !r) return;
    if (w<1 || h<1) return;
    if (!pat) return;
@@ -2162,58 +2108,32 @@ void BlitPattern(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __
    mask = direct_color_mask(colormode, mask);
    uint32_t* registers =(uint32_t*)b->RegisterBase;
 
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-   }
-
    uint32_t zz_template_addr = Z3_TEMPLATE_ADDR;
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      zz_template_addr = b->MemorySize;
-   }
 
    if (pat->Size > 15) return;
    memcpy((uint8_t*)(((uint32_t)b->MemoryBase) + zz_template_addr), pat->Memory, 2 * (1 << pat->Size));
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->x[0] = x;
-      gfxdata->x[1] = w;
-      gfxdata->x[2] = pat->XOffset;
-      gfxdata->y[0] = y;
-      gfxdata->y[1] = h;
-      gfxdata->y[2] = pat->YOffset;
+   gfxdata->x[0] = x;
+   gfxdata->x[1] = w;
+   gfxdata->x[2] = pat->XOffset;
+   gfxdata->y[0] = y;
+   gfxdata->y[1] = h;
+   gfxdata->y[2] = pat->YOffset;
 
-      gfxdata->offset[GFXDATA_DST] = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-      gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
-      gfxdata->pitch[GFXDATA_DST] = r->BytesPerRow;
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
+   gfxdata->pitch[GFXDATA_DST] = r->BytesPerRow;
 
-      gfxdata->rgb[0] = pat->FgPen;
-      gfxdata->rgb[1] = pat->BgPen;
+   gfxdata->rgb[0] = pat->FgPen;
+   gfxdata->rgb[1] = pat->BgPen;
 
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
-      gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = pat->DrawMode;
-      gfxdata->user[0] = (1 << pat->Size);
-      gfxdata->mask = mask;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
+   gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = pat->DrawMode;
+   gfxdata->user[0] = (1 << pat->Size);
+   gfxdata->mask = mask;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_RECT_PATTERN);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, zz_template_addr);
-
-      ZZ_REGS_WRITE(REG_ZZ_RGB, pat->FgPen);
-      ZZ_REGS_WRITE(REG_ZZ_RGB2, pat->BgPen);
-
-      ZZ_REGS_WRITE(REG_ZZ_USER1, mask);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, colormode | (pat->DrawMode << 8));
-      ZZ_REGS_WRITE(REG_ZZ_X1, x);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y);
-      ZZ_REGS_WRITE(REG_ZZ_X2, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, h);
-      ZZ_REGS_WRITE(REG_ZZ_X3, pat->XOffset);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, pat->YOffset);
-
-      ZZ_REGS_WRITE(REG_ZZ_FILLTEMPLATE, (1 << pat->Size) | 0x8000);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_RECT_PATTERN);
 }
 
 void DrawLine(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REGA2(struct Line *l), __REGD0(UBYTE mask), __REGD7(RGBFTYPE format)) {
@@ -2237,125 +2157,614 @@ void DrawLine(__REGA0(struct BoardInfo *b), __REGA1(struct RenderInfo *r), __REG
          b->DrawLineDefault(b, r, l, mask, format);
       return;
    }
+
+   /* P96 may hand us a clipped *segment* of a larger line: X,Y is the segment
+    * start, Length its major-axis pixel extent, dX,dY the FULL line delta, and
+    * Xorigin,Yorigin the entire line's start (see the iComp P96 Driver
+    * Development wiki). Length == 0 means the line is fully clipped away. */
+   if (l->Length == 0)
+      return;
+
    mask = direct_color_mask(colormode, mask);
    uint32_t* registers =(uint32_t*)b->RegisterBase;
+   uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[GFXDATA_DST] = (uint32_t)r->Memory - (uint32_t)b->MemoryBase;
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
 
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
-      gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = l->DrawMode;
-      gfxdata->u8_user[GFXDATA_U8_LINE_PATTERN_OFFSET] = l->PatternShift;
-      gfxdata->u8_user[GFXDATA_U8_LINE_PADDING] = l->pad;
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)colormode;
+   gfxdata->u8_user[GFXDATA_U8_DRAWMODE] = l->DrawMode;
+   gfxdata->u8_user[GFXDATA_U8_LINE_PATTERN_OFFSET] = l->PatternShift;
+   gfxdata->u8_user[GFXDATA_U8_LINE_PADDING] = l->pad;
 
-      gfxdata->rgb[0] = l->FgPen;
-      gfxdata->rgb[1] = l->BgPen;
+   gfxdata->rgb[0] = l->FgPen;
+   gfxdata->rgb[1] = l->BgPen;
 
-      gfxdata->x[0] = l->X;
-      gfxdata->x[1] = l->dX;
-      gfxdata->y[0] = l->Y;
-      gfxdata->y[1] = l->dY;
+   gfxdata->x[0] = l->X;
+   gfxdata->x[1] = l->dX;
+   gfxdata->y[0] = l->Y;
+   gfxdata->y[1] = l->dY;
 
-      gfxdata->user[0] = l->Length;
-      gfxdata->user[1] = l->LinePtrn;
-      gfxdata->user[2] = ((l->PatternShift << 8) | l->pad);
+   gfxdata->user[0] = l->Length;
+   gfxdata->user[1] = l->LinePtrn;
+   gfxdata->user[2] = ((l->PatternShift << 8) | l->pad);
 
-      gfxdata->mask = mask;
+   gfxdata->mask = mask;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_DRAWLINE);
-   } else {
-      uint32_t offset = ((uint32_t)r->Memory - (uint32_t)b->MemoryBase);
-
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, colormode | (l->DrawMode << 8));
-
-      ZZ_REGS_WRITE(REG_ZZ_RGB, l->FgPen);
-
-      ZZ_REGS_WRITE(REG_ZZ_RGB2, l->BgPen);
-
-      ZZ_REGS_WRITE(REG_ZZ_X1, l->X);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, l->Y);
-      ZZ_REGS_WRITE(REG_ZZ_X2, l->dX);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, l->dY);
-      ZZ_REGS_WRITE(REG_ZZ_USER1, l->Length);
-      ZZ_REGS_WRITE(REG_ZZ_X3, l->LinePtrn);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, l->PatternShift | (l->pad << 8));
-
-      ZZ_REGS_WRITE(REG_ZZ_DRAWLINE, mask);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_DRAWLINE);
 }
-/*
+#if 0
+/* Off-screen bitmaps we place in card VRAM. `bm` must stay the first
+ * member so the struct BitMap* P96 hands back is also a ZZBitMap*.
+ * All live wrappers sit on zz_bitmap_list; the pointer-identity walk
+ * decides ours/foreign, with magic + the Planes[0] range check kept as
+ * consistency guards. */
+struct ZZBitMap {
+   struct BitMap bm;
+   struct ZZBitMap *next;
+   ULONG magic;
+   ULONG card_offset;
+   ULONG rgbformat;
+   UWORD width, height;
+};
+
+static struct ZZBitMap *zz_bitmap_list = NULL;
+
+static struct ZZBitMap *zz_bitmap_ours(struct BoardInfo *b, struct BitMap *bm) {
+   struct ZZBitMap *zbm;
+
+   if (!bm)
+      return NULL;
+
+   /* membership first: never read wrapper fields (they sit past the
+    * end of a plain struct BitMap) before proving bm is ours */
+   for (zbm = zz_bitmap_list; zbm; zbm = zbm->next)
+      if (&zbm->bm == bm)
+         break;
+   if (!zbm)
+      return NULL;
+
+   if (!zz_offscreen_is_ours(zbm->magic, (uint32_t)bm->Planes[0],
+         (uint32_t)b->MemoryBase,
+         zz_card_window_size ? (uint32_t)zz_card_window_size :
+         (uint32_t)b->MemorySize))
+      return NULL;
+
+   return zbm;
+}
+
 struct BitMap * ZZ_AllocBitMap(__REGA0(struct BoardInfo *b), __REGD0(ULONG width), __REGD1(ULONG height), __REGA1(struct TagItem *tags)) {
-	if (!(b->CardFlags & CARDFLAG_ZORRO_3))
-		return NULL;
+   if (!(b->CardFlags & CARDFLAG_ZORRO_3))
+      return NULL;
 
-	MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
-	ULONG rgbformat = RGBFB_CLUT;
-	ULONG bytesperrow_override = 0;
+   MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
+   ULONG rgbformat = RGBFB_CLUT;
+   ULONG mode_width = 0;
+   ULONG alignment = 0;
+   BOOL constant_pitch = FALSE;
 
-	struct TagItem *tag = tags;
-	while (tag && tag->ti_Tag != TAG_DONE) {
-		switch (tag->ti_Tag) {
-			case TAG_IGNORE: break;
-			case TAG_SKIP: tag += tag->ti_Data; break;
-			case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
-			case ABMA_RGBFormat: rgbformat = tag->ti_Data; break;
-			case ABMA_NoMemory: return NULL;
-			case ABMA_ConstantBytesPerRow: bytesperrow_override = tag->ti_Data; break;
-			default: break;
-		}
-		tag++;
-	}
+   struct TagItem *tag = tags;
+   while (tag && tag->ti_Tag != TAG_DONE) {
+      switch (tag->ti_Tag) {
+         case TAG_IGNORE: break;
+         case TAG_SKIP: tag += tag->ti_Data; break;
+         case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
+         case ABMA_RGBFormat: rgbformat = tag->ti_Data; break;
+         case ABMA_NoMemory: return NULL;
+         /* a flag, not a pitch: the stride must not depend on the
+          * bitmap width (ABMA_ModeWidth carries the mode's width) */
+         case ABMA_ConstantBytesPerRow: constant_pitch = tag->ti_Data != 0; break;
+         case ABMA_ModeWidth: mode_width = tag->ti_Data; break;
+         case ABMA_Alignment: alignment = tag->ti_Data; break;
+         /* requests we cannot honor in card VRAM: CPU-owned
+          * fast-mem bitmaps, explicit system-memory bitmaps,
+          * caller-supplied memory, byte-swapped views -> NULL so
+          * P96 uses system RAM */
+         case ABMA_UserPrivate:
+         case ABMA_System:
+         case ABMA_Memory:
+         case ABMA_ConstantByteSwapping:
+            if (tag->ti_Data) return NULL;
+            break;
+         /* ABMA_Clear needs no handling: the firmware zero-fills
+          * every surface it allocates */
+         default: break;
+      }
+      tag++;
+   }
 
-	uint16_t bytesperrow = bytesperrow_override ? bytesperrow_override :
-		CalculateBytesPerRow(b, NULL, width, height, rgbformat);
-	uint32_t size = (uint32_t)bytesperrow * height;
-	if (!size) return NULL;
+   if (!zz_rgbformat_bytes_per_pixel(rgbformat))
+      return NULL;
 
-	dmy_cache
-	gfxdata->u8_user[1] = 1;
-	gfxdata->offset[1] = size;
-	zzwrite16(&registers->blitter_acc_op, ACC_OP_ALLOC_SURFACE);
+   /* the firmware allocator starts surfaces 256-byte aligned; refuse
+    * alignment requests we cannot promise */
+   if (alignment && !zz_offscreen_align_valid(alignment))
+      return NULL;
+   uint32_t pitch_align = (alignment > ZZ_OFFSCREEN_PITCH_ALIGN) ?
+      alignment : ZZ_OFFSCREEN_PITCH_ALIGN;
 
-	uint32_t card_offset = gfxdata->offset[0];
-	if (!card_offset) return NULL;
+   /* constant pitch: derive the stride from the display mode's width
+    * so every bitmap of that mode/format shares it; the padding is
+    * deterministic, which keeps it constant */
+   ULONG pitch_width = width;
+   if (constant_pitch && mode_width > pitch_width)
+      pitch_width = mode_width;
 
-	struct BitMap *bm = (struct BitMap *)AllocMem(sizeof(struct BitMap), MEMF_PUBLIC | MEMF_CLEAR);
-	if (!bm) {
-		gfxdata->offset[0] = card_offset;
-		gfxdata->u8_user[0] = 0;
-		zzwrite16(&registers->blitter_acc_op, ACC_OP_FREE_SURFACE);
-		return NULL;
-	}
+   /* pitch computed locally rather than via CalculateBytesPerRow: the
+    * P96-facing callback sizes display modes and stays YUV-blind,
+    * while this path also allocates YUV overlay source bitmaps */
+   uint16_t bytesperrow = zz_offscreen_pad_pitch_to(
+      zz_offscreen_bytes_per_row(rgbformat, pitch_width),
+      pitch_align);
+   uint32_t size = (uint32_t)bytesperrow * height;
+   if (!size) return NULL;
 
-	bm->BytesPerRow = bytesperrow;
-	bm->Rows = height;
-	bm->Depth = 1;
-	bm->Planes[0] = (PLANEPTR)((uint32_t)b->MemoryBase + card_offset);
+   dmy_cache
+   gfxdata->u8_user[1] = 1;
+   gfxdata->offset[1] = size;
+   zzwrite16(&registers->blitter_acc_op, ACC_OP_ALLOC_SURFACE);
 
-	return bm;
+   uint32_t card_offset = gfxdata->offset[0];
+   if (!card_offset) return NULL;
+
+   struct BitMap *bm = (struct BitMap *)AllocMem(sizeof(struct BitMap), MEMF_PUBLIC | MEMF_CLEAR);
+   if (!bm) {
+      gfxdata->offset[0] = card_offset;
+      gfxdata->u8_user[0] = 0;
+      zzwrite16(&registers->blitter_acc_op, ACC_OP_FREE_SURFACE);
+      return NULL;
+   }
+
+   zbm->bm.BytesPerRow = bytesperrow;
+   zbm->bm.Rows = height;
+   zbm->bm.Depth = (UBYTE)zz_rgbformat_depth(rgbformat);
+   zbm->bm.Planes[0] = (PLANEPTR)((uint32_t)b->MemoryBase + card_offset);
+   zbm->magic = ZZ_OFFSCREEN_MAGIC;
+   zbm->card_offset = card_offset;
+   zbm->rgbformat = rgbformat;
+   zbm->width = width;
+   zbm->height = height;
+   zbm->next = zz_bitmap_list;
+   zz_bitmap_list = zbm;
+
+   return &zbm->bm;
 }
 
 BOOL ZZ_FreeBitMap(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm), __REGA2(struct TagItem *tags)) {
-	if (!bm) return FALSE;
+   struct ZZBitMap *zbm = zz_bitmap_ours(b, bm);
+   if (!zbm) return FALSE;
 
-	if (b->CardFlags & CARDFLAG_ZORRO_3) {
-		MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
-		uint32_t card_offset = (uint32_t)bm->Planes[0] - (uint32_t)b->MemoryBase;
-		dmy_cache
-		gfxdata->offset[0] = card_offset;
-		gfxdata->u8_user[0] = 0;
-		zzwrite16(&registers->blitter_acc_op, ACC_OP_FREE_SURFACE);
-	}
+   struct ZZBitMap **pp = &zz_bitmap_list;
+   while (*pp && *pp != zbm)
+      pp = &(*pp)->next;
+   if (*pp)
+      *pp = zbm->next;
 
-	FreeMem(bm, sizeof(struct BitMap));
-	return TRUE;
+   if (b->CardFlags & CARDFLAG_ZORRO_3) {
+      MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
+      dmy_cache
+      gfxdata->offset[0] = zbm->card_offset;
+      gfxdata->u8_user[0] = 0;
+      zzwrite16(&registers->blitter_acc_op, ACC_OP_FREE_SURFACE);
+   }
+
+   FreeMem(zbm, sizeof(struct ZZBitMap));
+   return TRUE;
 }
 
- */
+ULONG ZZ_GetBitMapAttr(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm), __REGD0(ULONG attr)) {
+   struct ZZBitMapAttrs attrs;
+   struct ZZBitMap *zbm;
+
+   if (!bm) return 0;
+
+   if ((zbm = zz_bitmap_ours(b, bm))) {
+      attrs.memory = (uint32_t)bm->Planes[0];
+      attrs.basememory = (uint32_t)b->MemoryBase;
+      attrs.bytesperrow = bm->BytesPerRow;
+      attrs.bytesperpixel = zz_rgbformat_bytes_per_pixel(zbm->rgbformat);
+      attrs.bitsperpixel = zz_rgbformat_storage_bits(zbm->rgbformat);
+      attrs.rgbformat = zbm->rgbformat;
+      attrs.width = zbm->width;
+      attrs.height = zbm->height;
+      /* ModeInfo convention: color depth, 15 for RGB555 */
+      attrs.depth = zz_rgbformat_depth(zbm->rgbformat);
+   } else {
+      /* foreign bitmap (system RAM, planar): answer from the plain
+       * struct BitMap fields */
+      attrs.memory = (uint32_t)bm->Planes[0];
+      attrs.basememory = (uint32_t)b->MemoryBase;
+      attrs.bytesperrow = bm->BytesPerRow;
+      attrs.bytesperpixel = 1;
+      attrs.bitsperpixel = bm->Depth;
+      attrs.rgbformat = RGBFB_PLANAR;
+      attrs.width = (uint32_t)bm->BytesPerRow * 8;
+      attrs.height = bm->Rows;
+      attrs.depth = bm->Depth;
+   }
+
+   return zz_offscreen_attr(&attrs, attr);
+}
+
+/* WriteYUVRect contract probe (Stage A). P96 calls this hook from its
+ * software picture-in-picture path (p96PIP with a YUV source), but the
+ * TagItem contract - how the source stride and format arrive - is
+ * undocumented and P96's source is closed. This probe logs every
+ * argument, the full tag list and the head of the source data, then
+ * delegates to P96's own converter, so a Sashimi capture from a real
+ * PIP session defines the contract the accelerated implementation will
+ * code against. Build with -DDEBUG (and -ldebug) to enable the
+ * logging; a release build is a pure pass-through. */
+int ZZ_WriteYUVRect(__REGA0(struct BoardInfo *b), __REGA1(APTR src), __REGD0(SHORT srcx), __REGD1(SHORT srcy), __REGA2(struct RenderInfo *r), __REGD2(SHORT dstx), __REGD3(SHORT dsty), __REGD4(SHORT w), __REGD5(SHORT h), __REGA3(struct TagItem *tags)) {
+   int result;
+#ifdef DEBUG
+   static ULONG yuv_calls = 0;
+   ULONG n = yuv_calls++;
+   int do_log = (n < 8) || ((n & 0xFF) == 0);
+
+   if (do_log) {
+      KPrintF("ZZ9000: WriteYUVRect #%ld src=%lx sx=%ld sy=%ld dst=%lx bpr=%ld fmt=%ld dx=%ld dy=%ld w=%ld h=%ld tags=%lx\n",
+         n, (ULONG)src, (LONG)srcx, (LONG)srcy,
+         (ULONG)(r ? (ULONG)r->Memory : 0),
+         (LONG)(r ? r->BytesPerRow : 0),
+         (LONG)(r ? (LONG)r->RGBFormat : -1),
+         (LONG)dstx, (LONG)dsty, (LONG)w, (LONG)h, (ULONG)tags);
+
+      struct TagItem *tag = tags;
+      int guard = 32;
+      while (tag && tag->ti_Tag != TAG_DONE && guard--) {
+         switch (tag->ti_Tag) {
+            case TAG_IGNORE: break;
+            case TAG_SKIP: tag += tag->ti_Data; break;
+            case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
+            default:
+               KPrintF("ZZ9000:   tag=%08lx data=%08lx\n",
+                  tag->ti_Tag, tag->ti_Data);
+               break;
+         }
+         tag++;
+      }
+
+      if (src) {
+         const UBYTE *p = (const UBYTE *)src;
+         KPrintF("ZZ9000:   src[0..7]=%02lx %02lx %02lx %02lx %02lx %02lx %02lx %02lx\n",
+            (ULONG)p[0], (ULONG)p[1], (ULONG)p[2], (ULONG)p[3],
+            (ULONG)p[4], (ULONG)p[5], (ULONG)p[6], (ULONG)p[7]);
+         KPrintF("ZZ9000:   src[8..15]=%02lx %02lx %02lx %02lx %02lx %02lx %02lx %02lx\n",
+            (ULONG)p[8], (ULONG)p[9], (ULONG)p[10], (ULONG)p[11],
+            (ULONG)p[12], (ULONG)p[13], (ULONG)p[14], (ULONG)p[15]);
+      }
+   }
+#endif
+
+   if (!b->WriteYUVRectDefault)
+      return 0;
+   result = b->WriteYUVRectDefault(b, src, srcx, srcy, r, dstx, dsty, w, h, tags);
+
+#ifdef DEBUG
+   if (do_log)
+      KPrintF("ZZ9000:   WriteYUVRectDefault returned %ld\n", (LONG)result);
+#endif
+
+   return result;
+}
+
+
+/* --- P96 video window (PIP) Features API -----------------------------
+ * Contract modeled on WinUAE's uaegfx overlay (the only public
+ * reference): P96 creates the PIP as an SFT_MEMORYWINDOW feature, the
+ * driver supplies a YUV source bitmap and the firmware composites it
+ * into the display (OP_VIDEO_OVERLAY + shadow scanout). One overlay
+ * at a time.
+ *
+ * The source bitmap MUST be P96-MANAGED (from p96AllocBitMap, in
+ * rtg.library's own bookkeeping): every bench round that handed out a
+ * bare driver-cooked bitmap froze the machine at RiVA's first
+ * LockVLayer (P96's cgxvideo emulation walks its bitmap bookkeeping),
+ * while the round with a p96AllocBitMap source played video through
+ * the software path. On-board placement comes from a FRIEND bitmap
+ * with board affinity: b->VisibleBitMap, the displayed screen's
+ * bitmap, which P96 maintains in the BoardInfo - Intuition-free, so
+ * no LockPubScreen deadlock (that variant froze CreateFeature). A
+ * source P96 still places in system RAM fails the open cleanly into
+ * P96's software PIP instead of risking the frozen hardware path. */
+
+static struct ZZOverlayState zz_overlay;
+static struct BitMap *zz_overlay_bitmap = NULL;
+static struct Library *P96Base = NULL;
+/* RastPort handed to the app for P96PIP_SourceRPort (the prefill=0
+ * capture proved P96 does NOT construct the source objects itself):
+ * wraps the managed source bitmap; InitRastPort defaults built by
+ * hand so the driver needs no graphics.library base. Proven safe with
+ * a managed bitmap - RiVA played video through exactly this pair. */
+static struct RastPort zz_overlay_rport;
+static void zz_overlay_free_source(struct BoardInfo *b) {
+   (void)b;
+   if (!zz_overlay_bitmap)
+      return;
+   p96FreeBitMap(zz_overlay_bitmap);
+   zz_overlay_bitmap = NULL;
+}
+
+/* Push the full overlay state (or OFF) to the firmware; returns the
+ * firmware status word (0 = OK). */
+static ULONG zz_overlay_push(struct BoardInfo *b, int off) {
+   MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
+
+   dmy_cache
+   if (off) {
+      gfxdata->u8_user[GFXDATA_U8_OVERLAY_SUBCMD] = OVERLAY_SUBCMD_OFF;
+   } else {
+      gfxdata->u8_user[GFXDATA_U8_OVERLAY_SUBCMD] = OVERLAY_SUBCMD_SET;
+      gfxdata->u8_user[GFXDATA_U8_YUV_VARIANT] =
+         (uint8_t)zz_overlay_variant(zz_overlay.rgbformat);
+      gfxdata->offset[1] = (uint32_t)zz_overlay_bitmap->Planes[0] -
+         (uint32_t)b->MemoryBase;
+      gfxdata->pitch[1] = zz_overlay_bitmap->BytesPerRow;
+      gfxdata->x[0] = (UWORD)zz_overlay.dst_x;
+      gfxdata->y[0] = (UWORD)zz_overlay.dst_y;
+      gfxdata->x[1] = (UWORD)zz_overlay.dst_w;
+      gfxdata->y[1] = (UWORD)zz_overlay.dst_h;
+      gfxdata->x[2] = zz_overlay.src_w;
+      gfxdata->y[2] = zz_overlay.src_h;
+      gfxdata->user[0] = (UWORD)((zz_overlay.occlusion ? 1 : 0) |
+         (zz_overlay.active ? 2 : 0));
+      /* pen convention: written as the raw 68k ULONG, the firmware
+       * reads it unswapped (see overlay_handle_op) */
+      gfxdata->u32_user[1] = zz_overlay.color_key;
+   }
+   zzwrite16(&registers->blitter_dma_op, OP_VIDEO_OVERLAY);
+
+   return gfxdata->u32_user[0];
+}
+
+APTR ZZ_CreateFeature(__REGA0(struct BoardInfo *b), __REGD0(ULONG type), __REGA1(struct TagItem *tags)) {
+#ifdef DEBUG
+   /* build fingerprint: identifies the exact binary in every capture
+    * (three bench rounds in a row ran a stale card unnoticed) */
+   KPrintF("ZZ9000: CreateFeature build " __DATE__ " " __TIME__ "\n");
+#endif
+   if (!b || type != SFT_MEMORYWINDOW)
+      return NULL;
+   if (zz_overlay_bitmap)
+      return NULL; /* one overlay at a time (WinUAE parity) */
+   if (!(b->CardFlags & CARDFLAG_ZORRO_3) || !b->AllocBitMap)
+      return NULL;
+
+   memset(&zz_overlay, 0, sizeof(zz_overlay));
+
+   struct TagItem *tag = tags;
+   int guard = 64;
+   while (tag && tag->ti_Tag != TAG_DONE && guard--) {
+      switch (tag->ti_Tag) {
+         case TAG_IGNORE: break;
+         case TAG_SKIP: tag += tag->ti_Data; break;
+         case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
+         default:
+#ifdef DEBUG
+            KPrintF("ZZ9000: CreateFeature tag=%08lx data=%08lx\n",
+               tag->ti_Tag, tag->ti_Data);
+#endif
+            zz_overlay_apply_tag(&zz_overlay, tag->ti_Tag, tag->ti_Data);
+            break;
+      }
+      tag++;
+   }
+
+   if (!zz_overlay_source_valid(zz_overlay.src_w, zz_overlay.src_h,
+         zz_overlay.rgbformat)) {
+      KPrintF("ZZ9000: CreateFeature REJECT src %ldx%ld fmt %ld\n",
+         (LONG)zz_overlay.src_w, (LONG)zz_overlay.src_h,
+         (LONG)zz_overlay.rgbformat);
+      return NULL;
+   }
+
+   /* P96-managed source (see the block comment above the statics):
+    * p96AllocBitMap with b->VisibleBitMap as the friend for board
+    * affinity. No BMF_DISPLAYABLE - a displayable YUV request has no
+    * display mode and lands in system RAM; the friend is what pins
+    * the board. */
+   if (!P96Base)
+      P96Base = OpenLibrary((APTR)"Picasso96API.library", 2);
+   if (!P96Base) {
+      KPrintF("ZZ9000: CreateFeature: no Picasso96API.library\n");
+      return NULL;
+   }
+#ifdef DEBUG
+   KPrintF("ZZ9000: CreateFeature friend VisibleBitMap %08lx\n",
+      (ULONG)b->VisibleBitMap);
+#endif
+   /* HALF the width: P96 sizes the managed bitmap from the friend's
+    * 4-byte format regardless of the requested YUV format or of
+    * CalculateBytesPerRow (bench: pitch stayed width*4 with the hook
+    * answering width*2). RiVA hardcodes its write modulo as width*2
+    * (cgxvideo has no modulo attribute), so the pitch must be EXACTLY
+    * that: a half-width allocation lands the friend-derived sizing on
+    * (width/2)*4 = width*2. The feature keeps the true source
+    * geometry; only the managed bitmap's nominal width is halved. */
+   zz_overlay_bitmap = p96AllocBitMap((zz_overlay.src_w + 1) / 2,
+      zz_overlay.src_h, 16, BMF_CLEAR, b->VisibleBitMap,
+      (RGBFTYPE)zz_overlay.rgbformat);
+   if (!zz_overlay_bitmap) {
+      KPrintF("ZZ9000: CreateFeature p96AllocBitMap FAILED\n");
+      return NULL;
+   }
+#ifdef DEBUG
+   KPrintF("ZZ9000: CreateFeature bm fmt %ld w %ld bpr %ld bpp %ld p96 %ld onboard %ld\n",
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_RGBFORMAT),
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_WIDTH),
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_BYTESPERROW),
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_BYTESPERPIXEL),
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_ISP96),
+      p96GetBitMapAttr(zz_overlay_bitmap, P96BMA_ISONBOARD));
+#endif
+
+   /* the compositor reads the source from card VRAM: a source the
+    * friend affinity failed to place on board fails the open cleanly
+    * into P96's software PIP. The bound is the autoconfig window, NOT
+    * b->MemorySize: the firmware surface heap sits above the P96
+    * window (see zz_card_window_size), which a previous
+    * MemorySize-based check here misread as a system-RAM placement. */
+   if ((uint32_t)zz_overlay_bitmap->Planes[0] < (uint32_t)b->MemoryBase ||
+       (uint32_t)zz_overlay_bitmap->Planes[0] - (uint32_t)b->MemoryBase >=
+       (uint32_t)zz_card_window_size) {
+      KPrintF("ZZ9000: CreateFeature source NOT on board (%08lx)\n",
+         (ULONG)zz_overlay_bitmap->Planes[0]);
+      zz_overlay_free_source(b);
+      return NULL;
+   }
+
+   /* enable the firmware master gate (the vblank ISR checks it) */
+   {
+      MNTZZ9KRegs* registers = (MNTZZ9KRegs*)b->RegisterBase;
+      selectCardFeature(registers, CARD_FEATURE_VIDEO_OVERLAY);
+      zzwrite16(&registers->set_feature_status, 1);
+   }
+
+   memset(&zz_overlay_rport, 0, sizeof(zz_overlay_rport));
+   zz_overlay_rport.BitMap = zz_overlay_bitmap;
+   zz_overlay_rport.Mask = 0xFF;
+   zz_overlay_rport.FgPen = -1;
+   zz_overlay_rport.AOlPen = -1;
+   zz_overlay_rport.LinePtrn = 0xFFFF;
+   zz_overlay_rport.DrawMode = 1; /* JAM2 */
+
+   zz_overlay.magic = ZZ_OVERLAY_MAGIC;
+
+   {
+      ULONG fw_status = zz_overlay_push(b, 0);
+      if (fw_status != 0) {
+         KPrintF("ZZ9000: CreateFeature fw SET status %ld\n",
+            (LONG)fw_status);
+         zz_overlay.magic = 0;
+         zz_overlay_free_source(b);
+         return NULL;
+      }
+   }
+
+   KPrintF("ZZ9000: CreateFeature OK (%ldx%ld fmt %ld src %08lx)\n",
+      (LONG)zz_overlay.src_w, (LONG)zz_overlay.src_h,
+      (LONG)zz_overlay.rgbformat, (ULONG)zz_overlay_bitmap->Planes[0]);
+   return (APTR)&zz_overlay;
+}
+
+static int zz_overlay_cookie_ok(APTR fd) {
+   return fd == (APTR)&zz_overlay && zz_overlay.magic == ZZ_OVERLAY_MAGIC &&
+      zz_overlay_bitmap != NULL;
+}
+
+ULONG ZZ_SetFeatureAttrs(__REGA0(struct BoardInfo *b), __REGA1(APTR fd), __REGD0(ULONG type), __REGA2(struct TagItem *tags)) {
+   ULONG count = 0;
+   int dirty = 0;
+
+   if (!b || !zz_overlay_cookie_ok(fd))
+      return 0;
+
+   struct TagItem *tag = tags;
+   int guard = 64;
+   while (tag && tag->ti_Tag != TAG_DONE && guard--) {
+      switch (tag->ti_Tag) {
+         case TAG_IGNORE: break;
+         case TAG_SKIP: tag += tag->ti_Data; break;
+         case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
+         default:
+#ifdef DEBUG
+            KPrintF("ZZ9000: SetFeatureAttrs tag=%08lx data=%08lx\n",
+               tag->ti_Tag, tag->ti_Data);
+#endif
+            /* source geometry/format is fixed at CreateFeature:
+             * the backing bitmap cannot grow under a live
+             * feature */
+            if (!zz_overlay_tag_create_only(tag->ti_Tag))
+               dirty |= zz_overlay_apply_tag(&zz_overlay,
+                  tag->ti_Tag, tag->ti_Data);
+            count++;
+            break;
+      }
+      tag++;
+   }
+
+   if (dirty)
+      zz_overlay_push(b, 0);
+
+   return count;
+}
+
+ULONG ZZ_GetFeatureAttrs(__REGA0(struct BoardInfo *b), __REGA1(APTR fd), __REGD0(ULONG type), __REGA2(struct TagItem *tags)) {
+   ULONG count = 0;
+   int have = zz_overlay_cookie_ok(fd);
+
+   if (!b)
+      return 0;
+
+   struct TagItem *tag = tags;
+   int guard = 64;
+   while (tag && tag->ti_Tag != TAG_DONE && guard--) {
+      switch (tag->ti_Tag) {
+         case TAG_IGNORE: break;
+         case TAG_SKIP: tag += tag->ti_Data; break;
+         case TAG_MORE: tag = (struct TagItem *)tag->ti_Data; continue;
+         default: {
+            uint32_t out;
+            /* the app's p96PIP_GetTags source-object queries:
+             * P96 does NOT construct these itself (a capture
+             * showed the stores arrive zeroed), so answer with
+             * the managed bitmap and the RastPort wrapping it -
+             * the pair RiVA demonstrably played video through. */
+            if (have && tag->ti_Tag == ZZ_P96PIP_SOURCEBITMAP) {
+               if (tag->ti_Data)
+                  *(ULONG *)tag->ti_Data = (ULONG)zz_overlay_bitmap;
+               count++;
+#ifdef DEBUG
+               KPrintF("ZZ9000: GetFeatureAttrs PIP bitmap -> %08lx\n",
+                  (ULONG)zz_overlay_bitmap);
+#endif
+               break;
+            }
+            if (have && tag->ti_Tag == ZZ_P96PIP_SOURCERPORT) {
+               if (tag->ti_Data)
+                  *(ULONG *)tag->ti_Data = (ULONG)&zz_overlay_rport;
+               count++;
+#ifdef DEBUG
+               KPrintF("ZZ9000: GetFeatureAttrs PIP rport -> %08lx\n",
+                  (ULONG)&zz_overlay_rport);
+#endif
+               break;
+            }
+            if (zz_overlay_query_tag(&zz_overlay, have,
+                  (uint32_t)zz_overlay_bitmap,
+                  tag->ti_Tag, &out)) {
+               /* ti_Data is a pointer to the result slot
+                * (WinUAE settag semantics) */
+               if (tag->ti_Data)
+                  *(ULONG *)tag->ti_Data = out;
+               count++;
+            }
+#ifdef DEBUG
+            KPrintF("ZZ9000: GetFeatureAttrs tag=%08lx data=%08lx\n",
+               tag->ti_Tag, tag->ti_Data);
+#endif
+            break;
+         }
+      }
+      tag++;
+   }
+
+   return count;
+}
+
+BOOL ZZ_DeleteFeature(__REGA0(struct BoardInfo *b), __REGA1(APTR fd), __REGD0(ULONG type)) {
+   if (!b || type != SFT_MEMORYWINDOW || !zz_overlay_cookie_ok(fd))
+      return FALSE;
+
+   zz_overlay_push(b, 1);
+   zz_overlay.magic = 0;
+   zz_overlay_free_source(b);
+
+   return TRUE;
+}
+
+#endif
 // This function shall blit a planar bitmap anywhere in the 68K address space into a chunky bitmap in video RAM.
 // The source bitmap that contains the data to be blitted is in the bm argument.
 // If one of its plane pointers is 0x0, the source data of that bitplane shall be considered to consist of all-zeros.
@@ -2383,25 +2792,13 @@ void BlitPlanar2Chunky(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm),
       return;
    }
 
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      zz_template_addr = b->MemorySize;
-   }
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   gfxdata->pitch[GFXDATA_SRC] = line_size;
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[GFXDATA_DST] = (uint32_t)r->Memory - (uint32_t)b->MemoryBase;
-      gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
-      gfxdata->pitch[GFXDATA_SRC] = line_size;
-
-      gfxdata->mask = mask;
-      gfxdata->minterm = minterm;
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, mnt_colormode(r->RGBFormat) | (minterm << 8));
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, zz_template_addr);
-      ZZ_REGS_WRITE(REG_ZZ_SRC_PITCH, line_size);
-   }
+   gfxdata->mask = mask;
+   gfxdata->minterm = minterm;
 
    for (int16_t i = 0; i < bm->Depth; i++) {
       uint16_t x_offset = (x >> 3);
@@ -2424,28 +2821,16 @@ void BlitPlanar2Chunky(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm),
       zz_template_addr += output_plane_size;
    }
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->x[0] = (x & 0x07);
-      gfxdata->x[1] = dx;
-      gfxdata->x[2] = w;
-      gfxdata->y[1] = dy;
-      gfxdata->y[2] = h;
+   gfxdata->x[0] = (x & 0x07);
+   gfxdata->x[1] = dx;
+   gfxdata->x[2] = w;
+   gfxdata->y[1] = dy;
+   gfxdata->y[2] = h;
 
-      gfxdata->user[0] = zz_mask;
-      gfxdata->user[1] = bm->Depth;
+   gfxdata->user[0] = zz_mask;
+   gfxdata->user[1] = bm->Depth;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_P2C);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_X1, x & 0x07);
-      ZZ_REGS_WRITE(REG_ZZ_X2, dx);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, dy);
-      ZZ_REGS_WRITE(REG_ZZ_X3, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, h);
-
-      ZZ_REGS_WRITE(REG_ZZ_USER2, zz_mask);
-
-      ZZ_REGS_WRITE(REG_ZZ_P2C, mask | bm->Depth << 8);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_P2C);
 }
 
 void BlitPlanar2Direct(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm), __REGA2(struct RenderInfo *r), __REGA3(struct ColorIndexMapping *clut), __REGD0(SHORT x), __REGD1(SHORT y), __REGD2(SHORT dx), __REGD3(SHORT dy), __REGD4(SHORT w), __REGD5(SHORT h), __REGD6(UBYTE minterm), __REGD7(UBYTE mask)) {
@@ -2472,28 +2857,15 @@ void BlitPlanar2Direct(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm),
       return;
    }
 
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      zz_template_addr = b->MemorySize;
-   }
+   gfxdata->offset[GFXDATA_DST] = offset;
+   gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
+   gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
+   gfxdata->pitch[GFXDATA_SRC] = line_size;
+   gfxdata->rgb[0] = clut->ColorMask;
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[GFXDATA_DST] = (uint32_t)r->Memory - (uint32_t)b->MemoryBase;
-      gfxdata->offset[GFXDATA_SRC] = zz_template_addr;
-      gfxdata->pitch[GFXDATA_DST] = (r->BytesPerRow >> 2);
-      gfxdata->pitch[GFXDATA_SRC] = line_size;
-      gfxdata->rgb[0] = clut->ColorMask;
-
-      gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)mnt_colormode(r->RGBFormat);
-      gfxdata->mask = mask;
-      gfxdata->minterm = minterm;
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_DST, offset);
-      ZZ_REGS_WRITE(REG_ZZ_ROW_PITCH, r->BytesPerRow >> 2);
-      ZZ_REGS_WRITE(REG_ZZ_COLORMODE, mnt_colormode(r->RGBFormat) | (minterm << 8));
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, zz_template_addr);
-      ZZ_REGS_WRITE(REG_ZZ_SRC_PITCH, line_size);
-      ZZ_REGS_WRITE(REG_ZZ_RGB, clut->ColorMask);
-   }
+   gfxdata->u8_user[GFXDATA_U8_COLORMODE] = (uint8_t)mnt_colormode(r->RGBFormat);
+   gfxdata->mask = mask;
+   gfxdata->minterm = minterm;
 
    memcpy((uint8_t*)(((uint32_t)b->MemoryBase)+zz_template_addr), clut->Colors, (256 << 2));
    zz_template_addr += (256 << 2);
@@ -2519,49 +2891,37 @@ void BlitPlanar2Direct(__REGA0(struct BoardInfo *b), __REGA1(struct BitMap *bm),
       zz_template_addr += output_plane_size;
    }
 
-   if(b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->x[0] = (x & 0x07);
-      gfxdata->x[1] = dx;
-      gfxdata->x[2] = w;
-      gfxdata->y[1] = dy;
-      gfxdata->y[2] = h;
+   gfxdata->x[0] = (x & 0x07);
+   gfxdata->x[1] = dx;
+   gfxdata->x[2] = w;
+   gfxdata->y[1] = dy;
+   gfxdata->y[2] = h;
 
-      gfxdata->user[0] = zz_mask;
-      gfxdata->user[1] = bm->Depth;
+   gfxdata->user[0] = zz_mask;
+   gfxdata->user[1] = bm->Depth;
 
-//      unsigned long mi=minterm;
-//      unsigned long ma=mask;
-//      unsigned long zm=zz_mask;
-//      unsigned long cm=clut->ColorMask;
-//      unsigned long cf=r->RGBFormat;
-//      KPrintF((CONST_STRPTR)"minterm = %ld, mask=%ld, zzmask=0x%08lX, colormask=0x%08lX, colorformat=%ld\n", mi, ma, zm, cm, cf);
+//   unsigned long mi=minterm;
+//   unsigned long ma=mask;
+//   unsigned long zm=zz_mask;
+//   unsigned long cm=clut->ColorMask;
+//   unsigned long cf=r->RGBFormat;
+//   KPrintF((CONST_STRPTR)"minterm = %ld, mask=%ld, zzmask=0x%08lX, colormask=0x%08lX, colorformat=%ld\n", mi, ma, zm, cm, cf);
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_P2D);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_X1, x & 0x07);
-      ZZ_REGS_WRITE(REG_ZZ_X2, dx);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, dy);
-      ZZ_REGS_WRITE(REG_ZZ_X3, w);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, h);
-
-      ZZ_REGS_WRITE(REG_ZZ_USER2, zz_mask);
-
-      ZZ_REGS_WRITE(REG_ZZ_P2D, mask | bm->Depth << 8);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_P2D);
 }
 
 BOOL SetSprite(__REGA0(struct BoardInfo *b), __REGD0(BOOL what), __REGD7(RGBFTYPE format)) {
    (void)what;
    (void)format;
-	if (!b || !b->RegisterBase)
-		return FALSE;
+   if (!b || !b->RegisterBase)
+      return FALSE;
    uint32_t* registers = (uint32_t*)b->RegisterBase;
    /*
     * Keep the legacy ZZ9000 behavior here: the existing firmware/driver
     * path expects SetSprite() to assert hardware-sprite visibility even
     * when P96 passes FALSE during setup or screen transitions.
     */
-      ZZ_REGS_WRITE(REG_ZZ_SPRITE_BITMAP, 1);
+   ZZ_REGS_WRITE(REG_ZZ_SPRITE_BITMAP, 1);
    return TRUE;
 }
 
@@ -2576,25 +2936,17 @@ void SetSpritePosition(__REGA0(struct BoardInfo *b), __REGD0(WORD x), __REGD1(WO
    b->MouseX = x;
    b->MouseY = y;
 
-   if(b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->x[0] = x - b->XOffset;
-      gfxdata->y[0] = y - b->YOffset + b->YSplit;
+   gfxdata->x[0] = x - b->XOffset;
+   gfxdata->y[0] = y - b->YOffset + b->YSplit;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_XY);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_X1, x - b->XOffset);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, y - b->YOffset + b->YSplit);
-      ZZ_REGS_WRITE(REG_ZZ_SPRITE_Y, 1);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_XY);
 }
 
 void SetSpriteImage(__REGA0(struct BoardInfo *b), __REGD7(RGBFTYPE format)) {
    (void)format;
-   uint32_t zz_template_addr = Z3_TEMPLATE_ADDR;
    uint32_t* registers = (uint32_t*)b->RegisterBase;
-   if (!(b->CardFlags & CARDFLAG_ZORRO_3)) {
-      zz_template_addr = b->MemorySize;
-   }
+   uint32_t zz_template_addr = Z3_TEMPLATE_ADDR;
+
    uint32_t flags = b->Flags;
    int hiressprite = 1;
    int doubledsprite = 0;
@@ -2604,28 +2956,16 @@ void SetSpriteImage(__REGA0(struct BoardInfo *b), __REGD7(RGBFTYPE format)) {
       doubledsprite = 1;
    uint16_t data_size = ((b->MouseWidth >> 3) * 2 * hiressprite) * (b->MouseHeight);
    memcpy((uint8_t*)(((uint32_t)b->MemoryBase)+zz_template_addr), b->MouseImage+2*hiressprite, data_size);
-   if(b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[1] = zz_template_addr;
-      gfxdata->x[2] = doubledsprite;
-      gfxdata->y[2] = hiressprite-1;
-      gfxdata->x[0] = b->XOffset;
-      gfxdata->x[1] = b->MouseWidth;
-      gfxdata->y[0] = b->YOffset;
-      gfxdata->y[1] = b->MouseHeight;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_BITMAP);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, zz_template_addr);
+   gfxdata->offset[1] = zz_template_addr;
+   gfxdata->x[2] = doubledsprite;
+   gfxdata->y[2] = hiressprite-1;
+   gfxdata->x[0] = b->XOffset;
+   gfxdata->x[1] = b->MouseWidth;
+   gfxdata->y[0] = b->YOffset;
+   gfxdata->y[1] = b->MouseHeight;
 
-      ZZ_REGS_WRITE(REG_ZZ_X3, doubledsprite);
-      ZZ_REGS_WRITE(REG_ZZ_Y3, hiressprite-1);
-      ZZ_REGS_WRITE(REG_ZZ_X1, b->XOffset);
-      ZZ_REGS_WRITE(REG_ZZ_X2, b->MouseWidth);
-      ZZ_REGS_WRITE(REG_ZZ_Y1, b->YOffset);
-      ZZ_REGS_WRITE(REG_ZZ_Y2, b->MouseHeight);
-
-      ZZ_REGS_WRITE(REG_ZZ_SPRITE_BITMAP, 0);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_BITMAP);
 }
 
 void SetSpriteColor (__REGA0(struct BoardInfo *b), __REGD0(UBYTE idx), __REGD1(UBYTE R), __REGD2(UBYTE G), __REGD3(UBYTE B), __REGD7(RGBFTYPE format)) {
@@ -2633,32 +2973,26 @@ void SetSpriteColor (__REGA0(struct BoardInfo *b), __REGD0(UBYTE idx), __REGD1(U
    if (!b) return;
    uint32_t* registers =(uint32_t*)b->RegisterBase;
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-//      ((char *)&gfxdata->rgb[0])[0] = B;
-//      ((char *)&gfxdata->rgb[0])[1] = G;
-//      ((char *)&gfxdata->rgb[0])[2] = R;
-//      ((char *)&gfxdata->rgb[0])[3] = 0x00;
-      union rgba {
-         struct bgraW {
-            uint32_t BGRA32;
-         }  l;
-         struct bgraB{
-            uint8_t B,G,R,A;
-         }  b;
-      } color;
-      color.b.B=B;
-      color.b.G=G;
-      color.b.R=R;
-      color.b.A=0;
-      gfxdata->rgb[0]=color.l.BGRA32;
-      gfxdata->u8offset = idx + 1;
+//   ((char *)&gfxdata->rgb[0])[0] = B;
+//   ((char *)&gfxdata->rgb[0])[1] = G;
+//   ((char *)&gfxdata->rgb[0])[2] = R;
+//   ((char *)&gfxdata->rgb[0])[3] = 0x00;
+   union rgba {
+      struct bgraW {
+         uint32_t BGRA32;
+      }  l;
+      struct bgraB{
+         uint8_t B,G,R,A;
+      }  b;
+   } color;
+   color.b.B=B;
+   color.b.G=G;
+   color.b.R=R;
+   color.b.A=0;
+   gfxdata->rgb[0]=color.l.BGRA32;
+   gfxdata->u8offset = idx + 1;
 
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_COLOR);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_USER1, R);
-      ZZ_REGS_WRITE(REG_ZZ_USER2, B | (G << 8));
-      ZZ_REGS_WRITE(REG_ZZ_SPRITE_COLORS, idx + 1);
-   }
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SPRITE_COLOR);
 }
 
 BOOL EnableSoftSprite(__REGA0(struct BoardInfo *b),__REGD0(ULONG fmtflags),__REGA1(struct ModeInfo *mode_info))
@@ -2689,14 +3023,9 @@ void SetSplitPosition(__REGA0(struct BoardInfo *b),__REGD0(SHORT pos)) {
       }
    }
 
-   if (b->CardFlags & CARDFLAG_ZORRO_3) {
-      gfxdata->offset[0] = offset;
-      gfxdata->y[0] = pos;
-      ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SET_SPLIT_POS);
-   } else {
-      ZZ_REGS_WRITE(REG_ZZ_BLIT_SRC, offset);
-      ZZ_REGS_WRITE(REG_ZZ_SET_SPLIT_POS, pos);
-   }
+   gfxdata->offset[0] = offset;
+   gfxdata->y[0] = pos;
+   ZZ_REGS_WRITE(REG_ZZ_BLITTER_DMA_OP, OP_SET_SPLIT_POS);
 }
 
 static uint32_t device_vectors[] = {

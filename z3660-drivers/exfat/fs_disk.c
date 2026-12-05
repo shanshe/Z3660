@@ -70,11 +70,22 @@ static LONG MountVolume(struct Volume *v)
 //	Pop(LF, message);
 
 		if ((v->v_TotalSectors << BLOCKSIZE_SHIFT) != v->v_exFAT.ef_Dev->ed_Size) {
-			Log(LE, "The configured disksize does NOT match the size stored in the superblock.\n");
-			char message[100];
-			sprintf(message,"The configured disksize does NOT match the size stored in the superblock. %llu", v->v_exFAT.ef_Dev->ed_Size);
-			Pop(LF, message);
-			return -ERROR_BAD_NUMBER;
+			struct DosEnvec *de = BADDR(global->g_FSSM->fssm_Environ);
+
+			/*
+			 * If HighCyl is 0 the configured size was left unset, so take the
+			 * real partition size from the exFAT superblock instead of failing
+			 * (same convention as the FAT32 driver).
+			 */
+			if (de->de_HighCyl == 0) {
+				v->v_exFAT.ef_Dev->ed_Size = v->v_TotalSectors << BLOCKSIZE_SHIFT;
+			} else {
+				Log(LE, "The configured disksize does NOT match the size stored in the superblock.\n");
+				char message[100];
+				sprintf(message,"The configured disksize does NOT match the size stored in the superblock. %llu (use HighCyl=0 to recalc automatically)", v->v_exFAT.ef_Dev->ed_Size);
+				Pop(LF, message);
+				return -ERROR_BAD_NUMBER;
+			}
 		}
 	}
 

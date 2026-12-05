@@ -1,0 +1,186 @@
+/*
+ * Z3660 ADF units: the same thing a manual "Mount ADF0:" does, for all eight.
+ *
+ * Para el Amiga REAL. No sirve en el FS-UAE: la emulacion de la Z3660 que hay
+ * montada no tiene las unidades ADF, asi que un DOSDriver para
+ * z3660_floppy.device ahi no hace nada (y solo confunde). No lo copies al
+ * HardDrives/... del FS-UAE.
+ *
+ * En el Amiga: copia este fichero a DEVS:DOSDrivers/ (el sistema procesa ese
+ * cajon por su cuenta, sin tocar el startup-sequence) o montalo a mano con:
+ *     mount DEVS:adf
+ *
+ * Nothing is inserted at power-on (that is the agreed behaviour); the PIP menu
+ * mounts and ejects the media at run time and the Amiga is told about the
+ * change, so once the unit is known here the volume appears as soon as you mark
+ * an ADF. The units that boot with no disk are skipped the same way an empty
+ * DF0: is.
+ *
+ * Notes on the values:
+ *   DosType    0x444F5301 (DOS\1, FastFileSystem). This is the value from the
+ *              mountlist that already works by hand; the ADF images are FFS and
+ *              the FFS handler reads them whichever of DOS\1 / DOS\3 they carry.
+ *   BootPri    -128, not a boot device, same convention the RDB partitions use.
+ *   Geometry   2 / 11 / 79 / 2 reserved: a 3.5" DD floppy, 880 KB, which is
+ *              what an ADF is.
+ */
+
+ADF0:
+    Device         = z3660_floppy.device
+    Unit           = 0
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF1:
+    Device         = z3660_floppy.device
+    Unit           = 1
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF2:
+    Device         = z3660_floppy.device
+    Unit           = 2
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF3:
+    Device         = z3660_floppy.device
+    Unit           = 3
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF4:
+    Device         = z3660_floppy.device
+    Unit           = 4
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF5:
+    Device         = z3660_floppy.device
+    Unit           = 5
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF6:
+    Device         = z3660_floppy.device
+    Unit           = 6
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#
+
+ADF7:
+    Device         = z3660_floppy.device
+    Unit           = 7
+    FileSystem     = L:FastFileSystem
+    Flags          = 0
+    Surfaces       = 2
+    BlocksPerTrack = 11
+    Reserved       = 2
+    Interleave     = 0
+    LowCyl         = 0
+    HighCyl        = 79
+    Buffers        = 5
+    BufMemType     = 0
+    Mask           = 0x7ffffffe
+    MaxTransfer    = 0x100000
+    BootPri        = -128
+    DosType        = 0x444F5301
+    GlobVec        = -1
+#

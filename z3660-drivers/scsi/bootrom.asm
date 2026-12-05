@@ -57,6 +57,11 @@ SIZE_FLAG       EQU   3      ; Autoconfig 3-bit flag for BOARDSIZE
                              ;   3=$40000(256K)   7=$400000(4meg)
                 CODE
 
+; dos stuff
+* -174 verificado ensayando con el propio NDK del toolchain:
+*   INCLUDE "dos/dos_lib.i" + dc.l _LVODeviceProc  ->  -174
+DeviceProc      EQU -174
+
 ; Exec stuff
 AllocMem        EQU -198
 InitResident    EQU -102
@@ -131,18 +136,54 @@ rt_Init:    dc.l     Init-RomStart      ; APTR  RT_INIT
 
             dc.b     '$VER '
 ******* Strings referenced in Diag Copy area  ************************
+* ---------------------------------------------------------------------------
+* PIFLP_IN_ROM -- whether the floppy driver sits in the ROM image at all.
+*   1 (default)  both drivers, as in v1.6
+*   0            SCSI only, i.e. the v1.5 layout
+* PIFLP_LOAD -- whether the boot loader actually loads and relocates it.
+*     make PIFLP_IN_ROM=0                 SCSI only, 16 KB (v1.5)
+*     make PIFLP_IN_ROM=1 PIFLP_LOAD=0    floppy in the ROM, nothing loads it
+*     make PIFLP_IN_ROM=1                 floppy in the ROM and loaded (v1.6)
+* Set from rom_config.mk / the Makefile, never by hand.
+* ---------------------------------------------------------------------------
+        IFND    PIFLP_IN_ROM
+PIFLP_IN_ROM    SET     0
+        ENDC
+        IFND    PIFLP_LOAD
+PIFLP_LOAD      SET     PIFLP_IN_ROM
+        ENDC
+
 DevName:    dc.b     'z3660_scsi.device',0                      ; Name string
-IdString    dc.b     'Z3660 SCSI v1.5',0   ; Id string
+IdString    dc.b     'Z3660 SCSI v1.6',0   ; Id string
 
 DosName:        dc.b     'dos.library',0                ; DOS library name
 ExpansionName:  dc.b     'expansion.library',0
 LibName_scsi:   dc.b     'z3660_scsi.device',0
-*LibName_floppy: dc.b     'z3660_floppy.device',0
+LibName_floppy: dc.b     'z3660_floppy.device',0
 
 DosDevName: dc.b     'ZHD',0        ; dos device name for MakeDosNode()
                                     ;   (dos device will be ABC:)
 
             ds.w     0              ; word align
+
+*******  PiFLP register map  *****************************************
+* The floppy registers live INSIDE the same register window the SCSI
+* boot ROM uses (board base + PiSCSI_OFFSET). The ARM splits that
+* window by offset: 0x400..0x600 goes to handle_pifloppy_*, everything
+* else to handle_piscsi_* (see rtg.c). a5 already points at
+* board base + PiSCSI_OFFSET, so the offsets below are used as-is:
+* they are window-absolute, and adding 0x400 on top would push
+* them out of the floppy range (and into the SCSI one).
+*
+* PiFLP_DRIVER is where we hand the ARM the address it must copy and
+* relocate the floppy driver into, exactly like PiSCSIDriver does for
+* the SCSI one. GETPART/GETPRIO/NEXTPART walk the per-slot MakeDosNode
+* packets the ARM built while handling that same write.
+PiFLP_DRIVER    EQU   $48C
+PiFLP_GETPART   EQU   $490
+PiFLP_GETPRIO   EQU   $494
+PiFLP_NEXTPART  EQU   $498
+PiFLP_SETFSH    EQU   $49C
 
 *******  DiagEntry  **************************************************
 **********************************************************************
@@ -287,7 +328,13 @@ Init:       ; After Diag patching, our romtag will point to this
 SkipDriverLoad:
             jsr     get_boardbase
             move.l  #9,PiSCSIDebugMe(a5)
+        IF      PIFLP_LOAD
+            bra.w   LoadFloppyDriver
+        ELSE
+* PIFLP_LOAD=0: nothing asks the ARM to copy a floppy driver, exactly the path
+* the SCSI-only v1.5 ROM took. The code below stays assembled, just not entered.
             bra.w   LoadFileSystems
+        ENDC
 
 FSLoadExit:
             lea     ExpansionName(pc),a1
@@ -297,10 +344,48 @@ FSLoadExit:
 
             jsr     get_boardbase
             move.l  #7,PiSCSIDebugMe(a5)
+
+*  ★ Los nodos ADF van PRIMERO.
+*
+*  No es un capricho de orden: dos.library, al arrancar, recorre eb_MountList
+*  y ENCADENA los DeviceNode de las boot nodes por dn_Next (doslib.asm); el
+*  encadenado empieza en la cabeza de la lista y se para en cuanto encuentra
+*  un nodo sin bn_DeviceNode o llega al final. Despues, cli_init.c recorre esa
+*  cadena y llama a startup() para cada nodo, y startup() es quien acaba
+*  llamando a deviceproc() -> arranca el handler del filesystem.
+*
+*  Un nodo que se queda fuera de esa cadena NO pasa nunca por startup(): se
+*  queda en la lista de DOS sin tarea (el nombre se conoce, el requester sale,
+*  y no lo abre nadie jamas). Que es exactamente lo que se media con las
+*  unidades ADF mientras se anadian las ultimas, despues del SCSI.
+*
+*  Ademas, yendo primero el nodo llega a startup() SIN seglist, y ahi aplica su
+*  regla por defecto: un DosType DOS0..DOS127 recibe el filesystem de la ROM
+*  (syssegl[6]), que es un FFS y lee los ADF perfectamente. Justo lo que hace
+*  una disquetera de verdad.
+*
+*  ★★ PRUEBA (reversible): NO se crean los nodos ADF.
+*
+*  Se salta el recorrido entero. Con esto las unidades ADF0..ADF7 no existen
+*  para DOS: desaparecen del tabulador. Es el coste asumido de la medida.
+*
+*  Que se mide: si "Mount ADF0:" a mano vuelve a montar el volumen. Antes de
+*  crear los nodos al arrancar, ese Mount era quien creaba el nodo Y arrancaba
+*  el handler, con la imagen ya dentro de la unidad, y montaba. Ahora el nodo
+*  ya existe (con su handler arrancado al principio, con la unidad vacia y sin
+*  nadie que lo reinicie), Mount contesta "ya esta montada" y no monta nunca.
+*
+*  Si el volumen vuelve, el arreglo definitivo es crear el nodo en el momento
+*  de insertar la imagen, no al arrancar.
+*
+*  (La prueba termino: el nodo se vuelve a crear. Lo que cambia ahora es d1,
+*  mas abajo: sin ADNF_STARTPROC el handler no se arranca por adelantado.)
+            bra.w   FloppyPartitionLoop
+
 PartitionLoop:
             jsr     get_boardbase
             move.l  PiSCSIGetPart(a5),d0  ; Get the available partition in the current slot
-            beq.s   EndPartitions         ; If the next partition returns 0, there's no additional partitions
+            beq.w   EndPartitions         ; If the next partition returns 0, there's no additional partitions
             move.l  d0,a0
             jsr     MakeDosNode(a6)
             jsr     get_boardbase
@@ -314,9 +399,173 @@ PartitionLoop:
             move.l  #1,PiSCSINextPart(a5) ; Switch to the next partition
             bra.w   PartitionLoop
 
+**********************************************************************
+*   Floppy / ADF driver
+**********************************************************************
+*   Mirrors the SCSI driver load above, but through the floppy register
+*   register block: the ARM routes offsets 0x400..0x600 there and
+*   the rest to the SCSI (see rtg.c), so no new window is needed.
+*
+*   AllocMem + PiFLP_DRIVER write hands the ARM the address it must
+*   copy and relocate the driver into; InitResident then starts it on
+*   the copy. The RTC_MATCHWORD sits $28 bytes in, same compiler layout
+*   as the SCSI driver.
+*
+*   Runs here, in Init, while a6 is still exec.library, exactly like the
+*   SCSI block: the DosNode walk below needs expansion.library instead,
+*   which FSLoadExit opens later.
+LoadFloppyDriver:
+            movea.l 4,a6
+            lea     LibName_floppy(pc),a1
+            jsr     FindResident(a6)
+            tst.l   d0
+            bne.w   LoadFileSystems       ; already resident, nothing to do
+
+            movea.l 4,a6
+            move.l  #$40000,d0            ; 256 KB, same as the SCSI driver
+            moveq   #0,d1
+            jsr     AllocMem(a6)
+            tst.l   d0
+            beq.w   LoadFileSystems       ; out of memory: skip the floppy
+
+            move.l  d0,a2                 ; keep the destination
+            jsr     get_boardbase
+            move.l  a2,PiFLP_DRIVER(a5)
+
+            movea.l 4,a6
+            movea.l a2,a1
+            add.l   #$028,a1              ; RTC_MATCHWORD of z3660_floppy.device
+            jsr     InitResident(a6)
+
+            bra.w   LoadFileSystems
+
+**********************************************************************
+*   Floppy / ADF units
+**********************************************************************
+*   Walk the per-slot MakeDosNode packets the ARM built while handling
+*   PiFLP_DRIVER: GETPART returns the packet or 0 when done, GETPRIO
+*   its boot priority. Reached from EndPartitions once
+*   expansion.library is open in a6, so MakeDosNode/AddBootNode work.
+*
+*   The packets exist even for slots with no ADF mounted (the disk flag
+*   is clear): the units have to exist at boot, mounting happens later
+*   and on request, from the menu. That is the whole point of creating
+*   the DosNodes here instead of when a disk is inserted.
+FloppyPartitionLoop:
+            jsr     get_boardbase
+            move.l  PiFLP_GETPART(a5),d0
+            beq.w   FloppyUnitsDone       ; no more slots, leave a6 = expansion
+            move.l  d0,a0                 ; a0 = MakeDosNode packet
+            move.l  a6,-(a7)              ; MakeDosNode expects expansion in a6
+            jsr     MakeDosNode(a6)
+            move.l  (a7)+,a6
+            jsr     get_boardbase
+            move.l  d0,PiFLP_SETFSH(a5)   ; hand the node to the ARM so it can put a
+                                          ; file system in it: it writes in the
+                                          ; handler it loaded from the hard disk's
+                                          ; RDB and relocated, which is what the
+                                          ; SCSI loop does with PiSCSISetFSH.
+                                          ; Without this the node reaches
+                                          ; dos.library with no handler, it is not
+                                          ; discarded loudly, it is simply never
+                                          ; opened, and the volume never mounts at
+                                          ; boot. Reached from EndPartitions, so
+                                          ; the file system is already relocated by
+                                          ; the time the SCSI loop has run.
+            move.l  d0,a0                 ; a0 = boot node
+            move.l  PiFLP_GETPRIO(a5),d0  ; -128: mountable, never a boot candidate
+            move.l  #0,d1                 ; SIN ADNF_STARTPROC: que DOS NO arranque el
+                                          ; handler ahora. Ver la nota de abajo.
+            move.l  #0,a1                 ; sin ConfigDev: no es candidato a arranque
+
+* ---------------------------------------------------------------------------
+* *** CORTADO OTRA VEZ (y esta vez con la medida delante) ***
+*
+* NO RESTAURAR EL AddBootNode DE AQUI. Esta es la segunda vez que se prueba.
+*
+* Estado 1 (115c567, este bloque comentado): el 060 arranca, las unidades NO
+*   existen al arrancar, y las monta el driver cuando el usuario elige un ADF en
+*   el menu del PIP. Es lo que el usuario quiere.
+*
+* Estado 2 (f4175b9, con el jsr puesto): el 060 tambien arranca, las unidades
+*   aparecen ya al arrancar... y el montaje desde el menu DEJA DE FUNCIONAR.
+*   Medido por el usuario: "en z3660_emu no se montan las unidades desde el menu
+*   PIP". Ademas salen ocho requesters "inserte el volumen ADFn:" al arrancar.
+*
+* El porque esta escrito en el skill z3660-adf-menu-pip, y es una regla, no una
+* teoria: **nodo pre-creado al arrancar = montaje roto**. El boot ROM lo encola en
+* la MountList, la pasada de montaje de DOS lo arranca con la unidad VACIA, falla,
+* y el nodo queda marcado como "ya intentado": a partir de ahi ni dir adfn: ni
+* Mount adfn: vuelven a mirarlo. El montaje real lo hace el driver (su Process:
+* RemDosEntry + MakeDosEntry + AddDosEntry + DeviceProc), y necesita encontrar la
+* unidad SIN nodo previo.
+*
+* O sea: los requesters NO se arreglan cambiandole el filesystem al nodo (se probo:
+* de_DosType=0 + dn_Type=0 los quita, y de paso deja el montaje roto). Se arreglan
+* NO CREANDO EL NODO. Y las unidades aparecen cuando el driver las crea al montar.
+*
+* El paquete (PiFLP_GETPART / MakeDosNode / PiFLP_SETFSH) se sigue construyendo y
+* descartando: es barato y mantiene viva la via por si algun dia hace falta.
+* ---------------------------------------------------------------------------
+*            jsr     AddBootNode(a6)
+
+*  That last call is AddDosNode(-128, ADNF_STARTPROC, node), which is
+*  AddBootNode(pri, flags, node, NULL), and it is exactly what Toni Wilen's
+*  mounter does for a partition that is not bootable:
+*
+*      bootPri = (pb_Flags & PBFF_BOOTABLE) ? de.de_BootPri : -128;
+*      if (!md->DOSBase && bootPri > -128)
+*          AddBootNode(bootPri, ADNF_STARTPROC, dn, md->configDev);
+*      else
+*          AddDosNode(bootPri, ADNF_STARTPROC, dn);          // -> ConfigDev = NULL
+*
+*  Two things matter and we had both wrong:
+*
+*  ★ CORREGIDO: la nota de abajo defendia pasar ADNF_STARTPROC. Es un error, y
+*  era mio. Con la bandera puesta, AddBootNode llama a DeviceProc("ADFn:") en
+*  ese mismo instante -- al arrancar, con las ocho unidades todavia vacias. El
+*  handler arranca, abre la unidad (de ahi los "FLP: open OK unit 0..7" del
+*  log), no encuentra disco, y se queda sin volumen y SIN registrarse para el
+*  aviso de cambio. Cuando despues se mete una imagen, el cambio se detecta
+*  pero no hay a quien despertar: el volumen no aparece nunca.
+*
+*  Sin la bandera el nodo existe igual (los nombres ADFn: siguen ahi), pero el
+*  handler no se arranca por adelantado: DOS lo arranca la primera vez que se
+*  accede a la unidad, que es cuando ya hay disco dentro. Es exactamente el
+*  mecanismo de DF0:, y el mismo que hacia el "Mount ADF0:" a mano.
+*
+*  ---- nota anterior, conservada ----
+*
+*  ADNF_STARTPROC. This loop runs from FSLoadExit, inside strap's own boot
+*  sequence, by which time strap has already picked its boot device and
+*  expansion.library has EBF_DOSFLAG set. So AddBootNode takes its "DOS is
+*  already up" branch: it does AddDosEntry(deviceNode) and then, only if
+*  ADNF_STARTPROC is set, DeviceProc("ADFn:") to start the handler. With
+*  d1 = 0 nothing started it: the node sat in the DOS list with no task, which
+*  is why "dir adf0:" knew the volume name and asked for it, and why nothing
+*  ever opened the unit. The deferred mount then answered "Found in DOS list,
+*  nothing to do". Passing the flag is what starts the file system, the same
+*  thing a manual "Mount ADF0:" did.
+*
+*  No ConfigDev. A node hung off a ConfigDev is a boot candidate; with NULL it
+*  is only a volume to mount. The boot node for the ADFs is already -128 for
+*  that reason.
+            jsr     get_boardbase
+            move.l  #1,PiFLP_NEXTPART(a5)
+            bra.w   FloppyPartitionLoop
+
+FloppyUnitsDone:
+            jsr     get_boardbase
+            move.l  #8,PiSCSIDebugMe(a5)
+            ; Unidades ADF dentro. Ahora las particiones del SCSI. El epilogo
+            ; (cerrar expansion.library, interrupciones, pop y rts) vive ahora
+            ; en EndPartitions, porque tiene que ejecutarse UNA sola vez, al
+            ; final de todo: Init hizo un unico push de a5-a6.
+            bra.w   PartitionLoop
+
 get_boardbase:
             move.l  d0,-(a7)
-            lea     get_boardbase-RomStart(pc),a5
+            lea     RomStart(pc),a5
             move.l  a5,d0
             and.l   #$FFFF0000,d0
             add.l   #PiSCSI_OFFSET,d0
@@ -326,22 +575,19 @@ get_boardbase:
             rts
 EndPartitions:
             jsr     get_boardbase
-            move.l  #8,PiSCSIDebugMe(a5)
+            move.l  #9,PiSCSIDebugMe(a5)
+            ; Las dos listas estan dentro (primero los ADF, luego el SCSI).
+            ; Este es el epilogo, y tiene que ser el unico: CloseLibrary toma
+            ; la libreria a cerrar en a1 y exec.library en a6 (la salida
+            ; original del SCSI hacia exactamente esto), y el movem.l (a7)+
+            ; empareja con el unico push de a5-a6 que hizo Init.
             move.l  a6,a1
-            move.l  #800,PiSCSIDebugMe(a5)
             movea.l 4,a6
-            move.l  #801,PiSCSIDebugMe(a5)
-            jsr     CloseLibrary(a6)
+            jsr     CloseLibrary(a6)      ; release expansion.library
             jsr     get_boardbase
-            move.l  #802,PiSCSIDebugMe(a5)
-
-            move.l  #803,PiSCSIDebugMe(a5)
-
             move.w  #$80B8,$dff09a        ; Re-enable interrupts
-            move.l  #804,PiSCSIDebugMe(a5)
             moveq.l #1,d0                 ; indicate "success"
-            move.l  #805,PiSCSIDebugMe(a5)
-            movem.l (a7)+,a5-a6           ; Pop A6 from stack
+            movem.l (a7)+,a5-a6           ; Pop A5-A6 (matches Init's push)
             rts
 
             align 4
@@ -446,3 +692,78 @@ FileSysRes
             dc.l    .Head
             dc.b    NT_RESOURCE
             dc.b    0
+
+****************************************************************
+******
+*  RomTag RTF_AFTERDOS: montar la unidad ADF0 cuando DOS ya esta en pie
+****************************************************************
+******
+*  Va como DATO del boot ROM, con RTF_AFTERDOS (1<<2) y prioridad -100:
+*  la clase que exec inicializa DESPUES de dos.library (esta en la
+*  documentacion de InitCode, exec/initializers.asm). exec encuentra este
+*  RomTag al escanear la ROM de la placa buscando RTC_MATCHWORD seguido
+*  del backpointer que apunta a si mismo.
+*
+*  El init hace lo mismo que un "Mount ADF0:" escrito a mano: abrir
+*  dos.library y llamar a DeviceProc("ADF0:"), que es quien arranca el
+*  handler del sistema de ficheros del nodo que el boot ROM ya dejo en la
+*  lista de DOS. DeviceProc() es la API que hay detras de Mount: no
+*  inventa nada nuevo, hace exactamente eso.
+*
+*  Por que esta via y no la del nodo en el arranque: corre con DOS ya en
+*  pie, que es la unica situacion donde esta probado en hardware que
+*  funciona. No depende del encadenado de eb_MountList, ni del orden en
+*  que dos.library procesa los nodos, ni de que el nodo lleve o no
+*  seglist.
+*
+*  Senal de exito en el log del ARM: "FLP: open OK unit 0" (la traza del
+*  driver), y el volumen ADF0: montado en el Amiga.
+*
+*  De momento solo la unidad 0, para verlo funcionar antes de poner las 8.
+
+            cnop    0,4
+AfterDosTag:
+            dc.w    RTC_MATCHWORD
+            dc.l    AfterDosTag             ; backpointer a si mismo
+            dc.l    AfterDosTagEnd          ; donde sigue el escaneo
+            dc.b    RTF_AFTERDOS
+            dc.b    1                       ; version
+            dc.b    NT_UNKNOWN              ; tipo
+            dc.b    -100                    ; prioridad (convencion AFTERDOS)
+            dc.l    AfterDosName
+            dc.l    AfterDosId
+            dc.l    AfterDosInit
+
+AfterDosName:
+            dc.b    13                      ; BSTR: longitud primero, no 0-terminada
+            dc.b    'z3660_adfmount'
+            cnop    0,2
+AfterDosId:
+            dc.b    25
+            dc.b    'Z3660 ADF automount 1.0'
+            cnop    0,2
+AfterDosTagEnd:
+
+AfterDosInit:
+            movem.l d0-d2/a0-a1/a3/a6,-(sp)
+            movea.l 4.w,a6                  ; exec.library
+            lea     DosLibName(pc),a1
+            moveq   #0,d0
+            jsr     OpenLibrary(a6)
+            tst.l   d0
+            beq.s   .out
+            move.l  d0,a3                   ; DOSBase
+            lea     Adf0Name(pc),a1         ; "ADF0:"
+            move.l  a3,a6
+            jsr     DeviceProc(a6)          ; <- arranca el handler del nodo
+            move.l  a3,a1
+            movea.l 4.w,a6
+            jsr     CloseLibrary(a6)
+.out:
+            movem.l (sp)+,d0-d2/a0-a1/a3/a6
+            moveq   #0,d0
+            rts
+
+DosLibName: dc.b    'dos.library',0
+Adf0Name:   dc.b    'ADF0:',0
+            cnop    0,4

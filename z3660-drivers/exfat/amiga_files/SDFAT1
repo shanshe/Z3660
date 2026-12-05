@@ -1,0 +1,21 @@
+/* compactflash.device $VER: 1.21 (19.10.2002) */
+/* fat95 file system by Torsten Jager */
+
+FileSystem     = l:exFATFileSystem
+Device         = z3660_scsi.device
+Unit           = 12
+Flags          = 0
+LowCyl         = 0
+HighCyl        = 0
+Surfaces       = 1
+BlocksPerTrack = 1
+BlockSize      = 512
+Buffers        = 20
+BufMemType     = 1
+BootPri        = 0
+Stacksize      = 40960
+Priority       = 5
+GlobVec        = -1
+DosType        = 0x45584641
+SectorSize     = 512
+Reserved       = 0

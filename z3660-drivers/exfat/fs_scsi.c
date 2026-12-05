@@ -82,6 +82,10 @@
 
 /*------------------------------------------------------------------------*/
 
+#if defined(__GNUC__) && __GNUC__ >= 12
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer"
+#endif
 static BYTE DoSCSI(struct IOStdReq *io, APTR cdb, UWORD cdblen, APTR data, ULONG length)
 {
 	struct SCSICmd scsi;
@@ -127,6 +131,9 @@ static BYTE DoSCSI(struct IOStdReq *io, APTR cdb, UWORD cdblen, APTR data, ULONG
 	}*/
 	return io->io_Error;
 }
+#if defined(__GNUC__) && __GNUC__ >= 12
+#pragma GCC diagnostic pop
+#endif
 
 /*------------------------------------------------------------------------*/
 

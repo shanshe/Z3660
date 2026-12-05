@@ -43,6 +43,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+#include <utility/tagitem.h>
+
 #include "z3660_usb.h"
 #include "z3660_usb_str.h"
 
@@ -169,7 +171,7 @@ int __attribute__((no_reorder)) _start()
 {
     return -1;
 }
-void _exit (int32_t status)
+void _exit (int status)
 {
     (void) status;
     while (1)
@@ -197,13 +199,10 @@ typedef char ZZUSBCommand_size_must_match_protocol[
 
 static struct ExecBase *get_sysbase(void)
 {
-/*
-    struct ExecBase *sysbase;
-    __asm volatile ("move.l 4.w,%0" : "=r"(sysbase));
-    return sysbase;
-*/
-// Es esto equivalente?? por qué usar ensamblador??
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
     return *(struct ExecBase **)4UL;
+#pragma GCC diagnostic pop
 }
 
 /* Push a NUL-terminated string to the Z3660 serial debug channel. */
@@ -670,7 +669,7 @@ static void ensure_poll_task(struct ZZUSBBase *ZZBase)
                 : "r"(_a6)
                 : "d0","d1","a0","cc","memory");
 */
-// Esto es sustituible por esto?
+// Could this be replaced by this?
             struct Task *poll = &ZZBase->zz_PollTaskStorage;
             AddTask(poll, hotplug_poll_task, NULL);
         }
@@ -810,6 +809,7 @@ static uint8_t* __attribute__((used)) expunge(struct Library *dev asm("a6"))
 static void __attribute__((used)) open(struct Library *dev asm("a6"), struct IOUsbHWReq *ior asm("a1"),
                  uint32_t unitnum asm("d0"), uint32_t flags asm("d1"))
 {
+    (void)flags;
     struct ZZUSBBase* ZZBase = (struct ZZUSBBase*)dev;
     int io_err = IOERR_OPENFAIL;
 

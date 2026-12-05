@@ -937,7 +937,7 @@ static cluster_t fat_write_entry(struct exFAT_Device* dev, cluster_t cluster, cl
 	le32_t fat_entry = cpu_to_le32(value);
 	if (exfat_write(dev, &fat_entry, sizeof(fat_entry)) < 0)
 	{
-		exfat_error("failed to write FAT entry 0x%lx", value);
+		exfat_error("failed to write FAT entry 0x%" PRIx32 "", value);
 		return 0;
 	}
 	return cluster + 1;
