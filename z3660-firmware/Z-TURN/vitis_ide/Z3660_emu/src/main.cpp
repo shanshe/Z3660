@@ -332,7 +332,21 @@ extern "C" uint32_t read_scsi_register(uint16_t zaddr,int type)
          Xil_L1DCacheInvalidate();
          break;
       default:
-         printf("SCSI read command %02x\n",zaddr);
+         /* Registers without a cache case land here by design. Since the
+          * current driver reads PISCSI_CMD_STATUS (0xA4) after EVERY transfer,
+          * and a byte access inside it arrives as lane 0xA7, the old one-line
+          * printf here wrote a line per SCSI command: thousands of them, each
+          * one a UART write. Rate-limit instead of flooding the console.
+          * NOTE: amiberry_lite also normalises the lane (reg = zaddr & 0xFFFC)
+          * before the switch; that would change which case a lane access takes,
+          * so it is deliberately NOT done here - this build keeps beta 21's
+          * emulator behaviour untouched. */
+         {
+            static uint32_t unknown_hits = 0;
+            if(++unknown_hits == 1 || (unknown_hits % 10000) == 0)
+               printf("SCSI read: %lu unrouted reads (last 0x%02x, type %d)\n",
+                      (unsigned long)unknown_hits, zaddr, type);
+         }
       }
    }
    while(shared->read_scsi==1){NOP;}
