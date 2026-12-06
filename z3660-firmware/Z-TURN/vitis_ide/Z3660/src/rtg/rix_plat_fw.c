@@ -40,7 +40,7 @@
 #include "xil_cache.h"
 
 #include "memorymap.h"     /* rtg_base */
-#include "config_file.h"   /* config.autoconfig_rtg / _ram: where the RTG window is */
+#include "z3_map.h"         /* rtg_base060: where the 060 sees the RTG */
 
 #include "rasterix/rix_cmd.h"
 #include "../z3660_rtg_lib/wazp3d/soft3d_rasterix.h"   /* RIX3D_ENABLE */
@@ -97,12 +97,7 @@ uint32_t rix_plat_fb_phys(uint32_t amiga_addr)
 {
     /* The RTG window is mapped by rtg_cache_policy_core0(): the Amiga address
      * ini*1MB + n maps onto rtg_base + n. Read only, nothing is changed here. */
-    uint32_t window = 0x10000000u;
-
-    if (config.autoconfig_rtg == 1)
-    {
-        window = config.autoconfig_ram ? 0x50000000u : 0x40000000u;
-    }
+    uint32_t window = rtg_base060;   /* z3_map.c: 0x10000000/0x40000000/0x50000000, or AMIX's */
 
     if (amiga_addr >= window)
     {

@@ -12,6 +12,7 @@
 
 #include <xparameters.h>
 #include "../memorymap.h"
+#include "../z3_map.h"
 #include <xil_cache.h>
 
 #include "z3660_scsi_enums.h"
@@ -1223,10 +1224,10 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
 
       map = piscsi_u32_read[2];//get_mapped_data_pointer_by_address(cfg, piscsi_u32_read[2]);
       if ( (config.cpu_ram        && (map>=0x08000000) && (map<0x10000000))
-         ||(config.autoconfig_ram && (map>=0x40000000) && (map<0x50000000))
+         ||(config.autoconfig_ram && z3ram_has060(map))
       )
       {
-         if(map>=0x40000000) map-=(0x40000000-0x20000000);
+         if (z3ram_has060(map)) map = z3ram_060_to_arm(map);
          DEBUG("[PISCSI-%ld] \"DMA\" Read goes to mapped range 0x%08lX.\n", val, map);
          used_dma=0;
          /* Direct-DMA read coherency: the destination is guest RAM the 68k side may
@@ -1375,10 +1376,10 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
 
       map = piscsi_u32_write[2];//get_mapped_data_pointer_by_address(cfg, piscsi_u32_write[2]);
       if ( ((map>=0x08000000) && (map<0x10000000) && config.cpu_ram)
-            ||((map>=0x40000000) && (map<0x50000000) && config.autoconfig_ram)
+            ||(z3ram_has060(map) && config.autoconfig_ram)
       )
       {
-         if(map>=0x40000000) map-=0x20000000;
+         if (z3ram_has060(map)) map = z3ram_060_to_arm(map);
          DEBUG("[PISCSI-%ld] \"DMA\" Write comes from mapped range 0x%08lX.\n", val, map);
          used_dma=0;
          /* Direct-DMA write coherency: who wrote these bytes decides what the maintenance is.
@@ -1497,14 +1498,14 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       DEBUG("[PISCSI] Driver copy/patch called, destination address %.8lX.\n", val);
       //            r = 0;//get_mapped_item_by_address(cfg, val);
       if ( ((val>=0x08000000) && (val<0x10000000) && config.cpu_ram)
-            ||((val>=0x40000000) && (val<0x50000000) && config.autoconfig_ram)
+            ||(z3ram_has060(val) && config.autoconfig_ram)
       )
       {
          /* Same two addresses as in COPYFS: `addr` is this core's view of the copy, `guest_addr` is
             what the guest and the relocated values inside the module must hold. The node pointers
             built below are read by the guest, so they get the guest's address. */
          uint32_t guest_addr = val;
-         if(val>=0x40000000) val-=0x20000000;
+         if (z3ram_has060(val)) val = z3ram_060_to_arm(val);
          //            if (r != -1) {
          uint32_t addr = val;// - cfg->map_offset[r];
          uint8_t *dst_data = 0;//cfg->map_data[r];
@@ -1654,7 +1655,7 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
    case PISCSI_CMD_COPYFS: {
       uint32_t addr=val;
       if ( ((addr>=0x08000000) && (addr<0x10000000) && config.cpu_ram)
-            ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
+            ||(z3ram_has060(addr) && config.autoconfig_ram)
       )
       {
          /* Two addresses, and they are not the same thing:
@@ -1666,7 +1667,7 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
             DDR view makes the whole module point at core0's addresses: a handler copied that way
             faults the moment it touches its own data (measured: 0x2F3C8004 = handler base + 4). */
          uint32_t guest_addr = addr;
-         if(addr>=0x40000000) addr-=0x20000000;
+         if (z3ram_has060(addr)) addr = z3ram_060_to_arm(addr);
          printf("[PISCSI] Copy file system %ld to %.8lX and reloc.\n", rom_cur_fs + 1, addr);
          piscsi_rom_verify("copyfs");
          //            r = 0;//get_mapped_item_by_address(cfg, addr);
@@ -1743,10 +1744,10 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       DEBUG("[PISCSI] Set handler for partition %ld (DeviceNode: %.8lX)\n", rom_cur_partition, val);
       uint32_t addr = val;// - cfg->map_offset[r];
       if ( ((addr>=0x08000000) && (addr<0x10000000) && config.cpu_ram)
-         ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
+         ||(z3ram_has060(addr) && config.autoconfig_ram)
       )
       {
-         if(addr>=0x40000000) addr-=0x20000000;
+         if (z3ram_has060(addr)) addr = z3ram_060_to_arm(addr);
          struct DeviceNode *node = (struct DeviceNode *)(/*cfg->map_data[r] +*/ addr);
          char *dosID = (char *)&rom_partition_dostype[rom_cur_partition];
 
@@ -1787,10 +1788,10 @@ void handle_piscsi_reg_write(uint32_t addr, uint32_t val, uint8_t type) {
       { int __pi; for(__pi=0;__pi<8;__pi++) printf("[PISCSI-DUMP] part[%d]=%08lX dostype=%08lX prio=%ld\n", __pi, rom_partitions[__pi], rom_partition_dostype[__pi], rom_partition_prio[__pi]); }
       uint32_t addr = val;
       if ( ((addr>=0x08000000) && (addr<0x10000000) && config.cpu_ram)
-         ||((addr>=0x40000000) && (addr<0x50000000) && config.autoconfig_ram)
+         ||(z3ram_has060(addr) && config.autoconfig_ram)
       )
       {
-         if(addr>=0x40000000) addr-=0x20000000;
+         if (z3ram_has060(addr)) addr = z3ram_060_to_arm(addr);
          char *dosID = (char *)&rom_partition_dostype[rom_cur_partition];
          filesystems[piscsi_num_fs].binary_data = NULL;
          filesystems[piscsi_num_fs].fhb = NULL;

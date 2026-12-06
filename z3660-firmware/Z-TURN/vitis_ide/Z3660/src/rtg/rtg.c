@@ -53,6 +53,7 @@ uint32_t get_current_cpu_frequency(void);
 #endif
 
 #include "mpg/z3660_mpeg_handler.h"
+#include "z3_map.h"
 #include "mpg/libmpeg_arm/mpeg2dec_arm_comm_arm.h"
 #include "xtime_l.h"
 #include "usb_proxy.h"
@@ -921,6 +922,9 @@ uint32_t read_rtg_register(uint32_t zaddr)
    /* Stage 3c: the switch was consolidated into the portable library dispatcher
     * (rtg_reg_dispatch.c). Service registers delegate to the rtg_services_t
     * callbacks (implemented in rtg_services_fw.c). */
+   uint32_t data;
+   if(z3map_read_reg(zaddr&0x1FFFFC,&data))   // AMIX mode registers (only with amix_relocate YES)
+      return(data);
    return rtg_reg_read(zaddr);
 }
 void write_rtg_register(uint32_t zaddr, uint32_t zdata)
@@ -928,6 +932,8 @@ void write_rtg_register(uint32_t zaddr, uint32_t zdata)
    /* Stage 3c: the switch was consolidated into the portable library dispatcher
     * (rtg_reg_dispatch.c). Service registers delegate to the rtg_services_t
     * callbacks (implemented in rtg_services_fw.c). */
+   if(z3map_write_reg(zaddr&0x1FFFFC,zdata))   // AMIX mode registers (only with amix_relocate YES)
+      return;
    rtg_reg_write(zaddr,zdata);
 }
 
