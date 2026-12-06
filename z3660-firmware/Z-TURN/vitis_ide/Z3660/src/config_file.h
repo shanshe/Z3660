@@ -162,6 +162,7 @@ typedef struct {
    range test_range[8];
    int arm_frequency;
    int cpu_ram2;        // CPU RAM also at 0x10000000-0x17FFFFFF (FPGA REG0 bit 15); WHDLoad does not run with it
+   int amix_relocate;   // a loader may move the Z3 RAM and the RTG (REG_ZZ_AMIX_*, z3_map.c)
 } CONFIG;
 typedef struct {
    int boot_mode;
@@ -368,6 +369,7 @@ enum CONFITEM {
    CONFITEM_KICKSTART_FILE_DIR,      /* "kickstart_file <spec>": wildcard into kickstart1..31 */
    CONFITEM_EXT_KICKSTART_FILE_DIR,  /* "ext_kickstart_file <spec>": same, for ext_kickstart1..31 */
    CONFITEM_CPU_RAM2,
+   CONFITEM_AMIX_RELOCATE,
    CONFITEM_NUM
 };
 #define CPUFREQ_MIN 50

@@ -201,6 +201,7 @@ const char *config_item_names[CONFITEM_NUM] = {
       "kickstart_file",
       "ext_kickstart_file",
       "cpu_ram2",
+      "amix_relocate",
 };
 const char *bootmode_names[BOOTMODE_NUM] = {
       "MOBOCPU",
@@ -493,6 +494,7 @@ void load_default_config(void)
    config.autoconfig_rtg=0;
    config.cpu_ram=1;
    config.cpu_ram2=0;
+   config.amix_relocate=0;
    config.mount_sd_0x76=0;
    config.mount_sd_root=0;
    config.resistor=800.0;
@@ -605,6 +607,11 @@ void write_config_file(char *filename)
    print_line(&fil,"# Second CPU RAM range at $10000000-$17FFFFFF (128 MB more, e.g. for Amiga UNIX)\n");
    print_line(&fil,"# WHDLoad does not run with it (YES or NO, in capitals)\n");
    print_line(&fil,"cpu_ram2 NO\n");
+   print_line(&fil,"\n");
+   print_line(&fil,"# Amiga UNIX: a loader may move the Z3 RAM and the RTG below $40000000\n");
+   print_line(&fil,"# (real 060 only, needs autoconfig_ram YES and autoconfig_rtg YES)\n");
+   print_line(&fil,"# (YES or NO, in capitals)\n");
+   print_line(&fil,"amix_relocate NO\n");
    print_line(&fil,"\n");
    print_line(&fil,"# MOUNT SD 0x76 partition\n");
    print_line(&fil,"# (YES or NO, in capitals)\n");
@@ -911,6 +918,7 @@ retry:
    config.autoconfig_rtg=0;
    config.cpu_ram=1;
    config.cpu_ram2=0;
+   config.amix_relocate=0;
    config.mount_sd_0x76=0;
    config.mount_sd_root=0;
    config.resistor=800.0;
@@ -1488,6 +1496,12 @@ retry:
          get_next_string(parse_line, cur_cmd, &str_pos, ' ');
          config.cpu_ram2=get_yesno_type(cur_cmd);
          if(verbose) printf("[CFG] CPU RAM2 %s.\n", yesno_names[config.cpu_ram2]);
+         break;
+
+      case CONFITEM_AMIX_RELOCATE:
+         get_next_string(parse_line, cur_cmd, &str_pos, ' ');
+         config.amix_relocate=get_yesno_type(cur_cmd);
+         if(verbose) printf("[CFG] AMIX relocate %s.\n", yesno_names[config.amix_relocate]);
          break;
 
       case CONFITEM_NONE:
