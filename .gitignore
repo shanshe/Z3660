@@ -34,3 +34,6 @@ z3660-firmware/z3660_vivado/z3660/z3660.sdk/z3660/Debug/
 z3660-firmware/z3660_vivado/z3660/z3660.sdk/z3660/Release/
 /.project
 .DS_Store
+# Local build paths (see z3660-firmware/Z-TURN/vitis_ide/local.mk.example)
+z3660-firmware/Z-TURN/vitis_ide/local.mk
+z3660-firmware/Z-TURN/vitis_ide/Z3660/src/emu68_size.h.new

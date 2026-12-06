@@ -1,0 +1,23 @@
+# local.mk: your own paths for vitis_ide/Makefile.
+#
+# Copy this file to local.mk (same directory; it is git-ignored) and change
+# what differs on your machine. Every variable is optional: whatever you leave
+# out keeps the default from the Makefile.
+
+# zynq-mkbootimage (or another bootgen) used by `make bootbin`
+#BOOTGEN_EXE_HOST := $(HOME)/src/zynq-mkbootimage/mkbootimage
+
+# Emu68-A964 checkout (branch z3660-emu68); `make emu68` copies
+# $(EMU68_DIR)/build-z3660/Emu68.img and updates Z3660/src/emu68_size.h
+#EMU68_DIR := $(HOME)/src/Emu68-A964
+# or point at the image directly
+#EMU68_IMG := $(HOME)/src/Emu68-A964/build-z3660/Emu68.img
+# where `make emu68` puts its copy (the .bif must load it from there)
+#EMU68_IMG_COPY := Z3660_system/Alfa/Emu68.img
+
+# .bif and output of `make bootbin`
+#BIF     := Z3660_system/Alfa/system_macos.bif
+#BOOTBIN := Z3660_system/Alfa/sd_card/BOOT.BIN
+
+# arm-none-eabi toolchain not in PATH: export it to the sub-makes
+#export CROSS_COMPILE := $(HOME)/opt/arm-none-eabi/bin/arm-none-eabi-
